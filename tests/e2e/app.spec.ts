@@ -142,16 +142,25 @@ async function mockApi(page: Page): Promise<void> {
       }),
     });
   });
-  await page.route('**/api/users/login', (route) =>
-    route.fulfill({
+  await page.route('**/api/users/login', (route) => {
+    const { password } = route.request().postDataJSON() as { password: string };
+    if (password === 'wrong-password') {
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Unauthorized' }),
+      });
+    }
+
+    return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         token: 'test-jwt',
         user: { id: 'user-1', name: 'Jane Doe', email: 'jane@example.com' },
       }),
-    }),
-  );
+    });
+  });
   await page.route('**/api/users/logout', (route) =>
     route.fulfill({
       status: 200,
@@ -415,6 +424,10 @@ test('registers, signs in, and signs out', async ({ page }) => {
   await registration.locator('[autocomplete="email"]').fill('jane@example.com');
   const passwords = registration.locator('[autocomplete="new-password"]');
   await passwords.nth(0).fill('correct-password');
+  await passwords.nth(1).fill('different-password');
+  await registration.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('alert')).toContainText('Passwords do not match.');
+
   await passwords.nth(1).fill('correct-password');
   await registration.getByRole('button', { name: 'Create account' }).click();
   await expect(
@@ -423,6 +436,10 @@ test('registers, signs in, and signs out', async ({ page }) => {
 
   const login = page.locator('.account-form');
   await login.locator('[autocomplete="email"]').fill('jane@example.com');
+  await login.locator('[autocomplete="current-password"]').fill('wrong-password');
+  await login.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('alert')).toContainText('Invalid username or password.');
+
   await login.locator('[autocomplete="current-password"]').fill('correct-password');
   await login.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('button', { name: 'Account menu for Jane Doe' })).toBeVisible();

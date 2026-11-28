@@ -55,17 +55,19 @@ Print per-file text coverage and the summary (95% minimum branch coverage):
 npm run test:coverage
 ```
 
+Run only the routed integration specs with coverage:
+
+```bash
+npm run test:coverage -- --include='../tests/integration/**/*.spec.ts'
+```
+
+The 95% branch threshold is intended for the complete unit and integration suite; an isolated integration report can be below that threshold while all selected tests pass.
+
 Run browser tests (install Chromium once if needed):
 
 ```bash
 npx playwright install chromium
 npm run test:e2e
-```
-
-Run Cypress browser journeys (the Angular dev server starts automatically):
-
-```bash
-npm run test:cypress
 ```
 
 ## Code scaffolding
@@ -109,9 +111,9 @@ The discovery page includes catalog search, genre filters, rating/year sorting, 
 
 The development proxy routes `/api` requests to `http://localhost:5000`. For production, route the same API paths to the backend and enable CORS for the frontend origin when they are hosted separately.
 
-The Jasmine suite covers discovery filtering and sorting, watchlist persistence, movie and comment loading states, comment submission, account registration/login/logout, and routed screen integration. Playwright and Cypress run browser journeys with the movie, comment, and account APIs stubbed, so they do not require the backend or MongoDB.
+The Jasmine suite covers discovery filtering and sorting, watchlist persistence, movie and comment loading states, comment submission, account registration/login/logout, and routed screen integration. Playwright runs browser journeys with the movie, comment, and account APIs stubbed, so they do not require the backend or MongoDB.
 
-Tests are organized under `tests/`: Jasmine unit specs live in `tests/unit/`, routed application integration specs in `tests/integration/`, Playwright browser specs in `tests/e2e/`, and Cypress browser specs in `tests/cypress/`.
+Tests are organized under `tests/`: Jasmine unit specs live in `tests/unit/`, routed application integration specs in `tests/integration/`, and Playwright browser specs in `tests/e2e/`.
 
 ## Additional Resources
 
