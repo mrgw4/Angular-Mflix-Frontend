@@ -13,7 +13,7 @@
 
     <div class="side-label">YOUR SPACE</div>
     <nav class="side-nav" aria-label="Main navigation">
-      <a class="nav-link active" href="#discover" aria-current="page">
+      <a class="nav-link" [class.active]="!showWatchlist()" href="#discover" (click)="showDiscover()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Zm7 12 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"
@@ -21,12 +21,6 @@
         </svg>
         Discover
       </a>
-      <button class="nav-link" type="button" (click)="showTopRated()">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z" />
-        </svg>
-        Top rated
-      </button>
       <button
         class="nav-link"
         [class.active]="showWatchlist()"
@@ -43,19 +37,48 @@
     </nav>
 
     <div class="side-label genre-label">BROWSE BY MOOD</div>
-    <nav class="genre-nav" aria-label="Browse by genre">
-      @for (genre of genres.slice(1); track genre) {
+    <section class="genre-picker" aria-label="Genre browser">
+      <label class="genre-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.8" cy="10.8" r="6.3" />
+          <path d="m16 16 4.3 4.3" />
+        </svg>
+        <input
+          aria-label="Search genres"
+          type="search"
+          placeholder="Search genres"
+          [value]="genreSearch()"
+          (input)="onGenreSearchInput($event)"
+        />
+      </label>
+      <nav class="genre-nav" aria-label="Browse by genre">
         <button
           class="genre-link"
-          [class.selected]="activeGenre() === genre"
+          [class.selected]="isGenreSelected('All films')"
+          [attr.aria-pressed]="isGenreSelected('All films')"
           type="button"
-          (click)="toggleGenre(genre)"
+          (click)="toggleGenre('All films')"
         >
-          <span [class]="'genre-dot dot-' + genre.toLowerCase()" aria-hidden="true"></span>
-          {{ genre }}
+          <span class="genre-dot" aria-hidden="true"></span>
+          All films
         </button>
-      }
-    </nav>
+        @for (genre of visibleGenres(); track genre) {
+          <button
+            class="genre-link"
+            [class.selected]="isGenreSelected(genre)"
+            [attr.aria-pressed]="isGenreSelected(genre)"
+            type="button"
+            (click)="toggleGenre(genre)"
+          >
+            <span [class]="'genre-dot dot-' + genre.toLowerCase()" aria-hidden="true"></span>
+            {{ genre }}
+          </button>
+        }
+        @if (visibleGenres().length === 0) {
+          <span class="genre-no-results">No matching genres</span>
+        }
+      </nav>
+    </section>
 
     <div class="sidebar-note">
       <span class="note-icon" aria-hidden="true">
@@ -112,7 +135,9 @@
             {{ session.user.name.charAt(0).toUpperCase() }}
           } @else {
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M15 8V5.5A2.5 2.5 0 0 0 12.5 3h-7A2.5 2.5 0 0 0 3 5.5v13A2.5 2.5 0 0 0 5.5 21h7a2.5 2.5 0 0 0 2.5-2.5V16m-4-4h10m0 0-4-4m4 4-4 4" />
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <path d="m10 17 5-5-5-5" />
+              <path d="M15 12H3" />
             </svg>
           }
         </button>
@@ -307,7 +332,7 @@
             </button>
           </div>
           <span class="feature-index"
-            >01 <i></i> {{ movies().length.toString().padStart(2, '0') }}</span
+            >01 <i></i> {{ pagination().total.toString().padStart(2, '0') }}</span
           >
         </section>
       }
@@ -319,47 +344,327 @@
             <h2>
               @if (showWatchlist()) {
                 Your watchlist
-              } @else if (search()) {
+              } @else if (search() || hasAdvancedFilters()) {
                 Search results
-              } @else if (activeGenre() === 'All films') {
-                A little of everything
+              } @else if (activeGenres().length > 0) {
+                {{ activeGenres().join(' + ') }}, for you
               } @else {
-                {{ activeGenre() }}, for you
+                A little of everything
               }
             </h2>
           </div>
           <div class="catalog-controls">
-            <span class="result-count">{{ filteredMovies().length }} FILMS</span>
-            <button
-              class="sort-button"
-              [class.is-active]="sortByRating()"
-              [attr.aria-pressed]="sortByRating()"
-              type="button"
-              (click)="toggleSort()"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7h16M7 12h10m-7 5h4" />
-                <circle cx="8" cy="7" r="2" />
-                <circle cx="15" cy="12" r="2" />
-              </svg>
-              {{ sortByRating() ? 'Top rated' : 'Recently added' }} <span>⌄</span>
-            </button>
+            <span class="result-count">{{ pagination().total }} FILMS</span>
+            <div class="catalog-control-actions" role="group" aria-label="Catalog search and sort">
+              <button
+                class="advanced-search-toggle"
+                [class.is-open]="advancedSearchOpen()"
+                aria-controls="advanced-search-panel"
+                [attr.aria-expanded]="advancedSearchOpen()"
+                type="button"
+                (click)="advancedSearchOpen.update((open) => !open)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 7h16M7 12h10m-7 5h4" />
+                  <circle cx="8" cy="7" r="2" />
+                  <circle cx="15" cy="12" r="2" />
+                </svg>
+                Advanced search
+              </button>
+              <label class="sort-control">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3" />
+                </svg>
+                <select
+                  class="sort-select"
+                  aria-label="Sort films"
+                  [value]="selectedSort()"
+                  (change)="updateMovieSort($event)"
+                >
+                  @for (option of movieSortOptions; track option.value) {
+                    <option [value]="option.value">{{ option.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="sort-control">
+                <select
+                  class="sort-select"
+                  aria-label="Sort direction"
+                  [value]="selectedSortOrder()"
+                  (change)="updateSortOrder($event)"
+                >
+                  <option value="desc">Highest / newest first</option>
+                  <option value="asc">Lowest / oldest first</option>
+                </select>
+              </label>
+            </div>
+            @if (hasAdvancedFilters()) {
+              <span class="advanced-search-active">Advanced filters applied</span>
+            }
           </div>
         </div>
 
         <div class="genre-pills" aria-label="Filter movies by genre">
-          @for (genre of genres; track genre) {
+          @for (genre of genreOptions(); track genre) {
             <button
               class="genre-pill"
-              [class.is-active]="activeGenre() === genre"
-              [attr.aria-pressed]="activeGenre() === genre"
+              [class.is-active]="isGenreSelected(genre)"
+              [attr.aria-pressed]="isGenreSelected(genre)"
               type="button"
-              (click)="chooseGenre(genre)"
+              (click)="toggleGenre(genre)"
             >
               {{ genre }}
             </button>
           }
         </div>
+        @if (advancedSearchOpen()) {
+          <form
+            class="advanced-search-panel"
+            id="advanced-search-panel"
+            (submit)="submitAdvancedSearch($event)"
+          >
+            <div class="advanced-search-heading">
+              <div>
+                <strong>Find a film by its details</strong>
+                <span>Filters are matched against the complete movie collection.</span>
+              </div>
+              <button
+                class="advanced-search-clear"
+                type="button"
+                (click)="clearAdvancedSearch()"
+              >
+                Clear filters
+              </button>
+            </div>
+            <div class="advanced-search-fields">
+              <label class="advanced-search-field">
+                Title
+                <input
+                  maxlength="150"
+                  placeholder="Film title"
+                  [value]="advancedSearchDraft().title"
+                  (input)="onAdvancedSearchInput('title', $event)"
+                />
+              </label>
+              <label class="advanced-search-field">
+                Plot
+                <input
+                  maxlength="200"
+                  placeholder="Story or subject"
+                  [value]="advancedSearchDraft().plot"
+                  (input)="onAdvancedSearchInput('plot', $event)"
+                />
+              </label>
+              <label class="advanced-search-field">
+                Director
+                <input
+                  maxlength="100"
+                  placeholder="Director name"
+                  [value]="advancedSearchDraft().directors"
+                  (input)="onAdvancedSearchInput('directors', $event)"
+                />
+              </label>
+              <label class="advanced-search-field">
+                Cast member
+                <input
+                  maxlength="100"
+                  placeholder="Actor name"
+                  [value]="advancedSearchDraft().cast"
+                  (input)="onAdvancedSearchInput('cast', $event)"
+                />
+              </label>
+              <label class="advanced-search-field">
+                Content rating
+                <input
+                  maxlength="20"
+                  placeholder="e.g. PG-13"
+                  [value]="advancedSearchDraft().rated"
+                  (input)="onAdvancedSearchInput('rated', $event)"
+                />
+              </label>
+              <label class="advanced-search-field">
+                Movie type
+                <input
+                  maxlength="30"
+                  placeholder="e.g. movie"
+                  [value]="advancedSearchDraft().type"
+                  (input)="onAdvancedSearchInput('type', $event)"
+                />
+              </label>
+              <fieldset class="advanced-search-range">
+                <legend>Release year</legend>
+                <label>
+                  From
+                  <input
+                    aria-label="Release year from"
+                    inputmode="numeric"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().yearMin"
+                    (input)="onAdvancedSearchInput('yearMin', $event)"
+                  />
+                </label>
+                <label>
+                  To
+                  <input
+                    aria-label="Release year to"
+                    inputmode="numeric"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().yearMax"
+                    (input)="onAdvancedSearchInput('yearMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              <fieldset class="advanced-search-range">
+                <legend>Runtime (minutes)</legend>
+                <label>
+                  Min
+                  <input
+                    aria-label="Minimum runtime"
+                    inputmode="numeric"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().runtimeMin"
+                    (input)="onAdvancedSearchInput('runtimeMin', $event)"
+                  />
+                </label>
+                <label>
+                  Max
+                  <input
+                    aria-label="Maximum runtime"
+                    inputmode="numeric"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().runtimeMax"
+                    (input)="onAdvancedSearchInput('runtimeMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              <fieldset class="advanced-search-range">
+                <legend>IMDb rating (0-10)</legend>
+                <label>
+                  Min
+                  <input
+                    aria-label="Minimum IMDb rating"
+                    max="10"
+                    min="0"
+                    step="0.1"
+                    type="number"
+                    [value]="advancedSearchDraft().imdbRatingMin"
+                    (input)="onAdvancedSearchInput('imdbRatingMin', $event)"
+                  />
+                </label>
+                <label>
+                  Max
+                  <input
+                    aria-label="Maximum IMDb rating"
+                    max="10"
+                    min="0"
+                    step="0.1"
+                    type="number"
+                    [value]="advancedSearchDraft().imdbRatingMax"
+                    (input)="onAdvancedSearchInput('imdbRatingMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              <fieldset class="advanced-search-range">
+                <legend>Metacritic score (0-100)</legend>
+                <label>
+                  Min
+                  <input
+                    aria-label="Minimum Metacritic score"
+                    max="100"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().metacriticMin"
+                    (input)="onAdvancedSearchInput('metacriticMin', $event)"
+                  />
+                </label>
+                <label>
+                  Max
+                  <input
+                    aria-label="Maximum Metacritic score"
+                    max="100"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().metacriticMax"
+                    (input)="onAdvancedSearchInput('metacriticMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              <fieldset class="advanced-search-range">
+                <legend>Rotten Tomatoes audience score (0-100)</legend>
+                <label>
+                  Min
+                  <input
+                    aria-label="Minimum Rotten Tomatoes audience score"
+                    max="100"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().tomatoesMeterMin"
+                    (input)="onAdvancedSearchInput('tomatoesMeterMin', $event)"
+                  />
+                </label>
+                <label>
+                  Max
+                  <input
+                    aria-label="Maximum Rotten Tomatoes audience score"
+                    max="100"
+                    min="0"
+                    step="1"
+                    type="number"
+                    [value]="advancedSearchDraft().tomatoesMeterMax"
+                    (input)="onAdvancedSearchInput('tomatoesMeterMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              <fieldset class="advanced-search-range">
+                <legend>Rotten Tomatoes audience rating (0-5)</legend>
+                <label>
+                  Min
+                  <input
+                    aria-label="Minimum Rotten Tomatoes audience rating"
+                    max="5"
+                    min="0"
+                    step="0.1"
+                    type="number"
+                    [value]="advancedSearchDraft().tomatoesRatingMin"
+                    (input)="onAdvancedSearchInput('tomatoesRatingMin', $event)"
+                  />
+                </label>
+                <label>
+                  Max
+                  <input
+                    aria-label="Maximum Rotten Tomatoes audience rating"
+                    max="5"
+                    min="0"
+                    step="0.1"
+                    type="number"
+                    [value]="advancedSearchDraft().tomatoesRatingMax"
+                    (input)="onAdvancedSearchInput('tomatoesRatingMax', $event)"
+                  />
+                </label>
+              </fieldset>
+              </div>
+            @if (advancedSearchError()) {
+              <p class="advanced-search-error" role="alert">{{ advancedSearchError() }}</p>
+            }
+            <div class="advanced-search-actions">
+              <button class="advanced-search-submit" type="submit">Apply filters</button>
+            </div>
+          </form>
+        }
+        @if (genresError()) {
+          <p class="genre-error" role="alert">{{ genresError() }}</p>
+        }
 
         @if (filteredMovies().length > 0) {
           <div class="movie-grid">
@@ -371,15 +676,20 @@
                   [attr.aria-label]="'View ' + movie.title"
                   (click)="openMovie(movie)"
                 >
-                  @if (movie.posterUrl) {
+                  @if (movie.posterUrl && !isPosterUnavailable(movie.posterUrl)) {
                     <img
                       class="poster-image"
                       [src]="movie.posterUrl"
                       [alt]="movie.title + ' film still'"
                       loading="lazy"
+                      (error)="onPosterError($event)"
                     />
                   } @else {
-                    <span class="poster-placeholder">
+                    <span
+                      class="poster-placeholder"
+                      role="img"
+                      [attr.aria-label]="movie.title + ' poster unavailable'"
+                    >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M4 7.5 14 4v15L4 16V7.5Zm10 2.1 5-2.1v9l-5-1.9M7 8.5v6" />
                       </svg>
@@ -436,11 +746,43 @@
                   <div class="movie-subline">
                     <span>{{ movie.year || '—' }}</span
                     ><i></i>{{ movie.genres.slice(0, 2).join(' · ') }}
+                    @if (movie.tomatoes.viewerMeter !== null) {
+                      <i></i>
+                      <span
+                        class="tomatoes-score"
+                        [attr.aria-label]="
+                          'Rotten Tomatoes audience score ' + movie.tomatoes.viewerMeter + '%'
+                        "
+                      >
+                        RT {{ movie.tomatoes.viewerMeter }}%
+                      </span>
+                    }
                   </div>
                 </div>
               </article>
             }
           </div>
+          @if (pagination().pages > 1) {
+            <nav class="pagination-controls" aria-label="Movie pages">
+              <button
+                class="page-button"
+                type="button"
+                [disabled]="!pagination().hasPrevPage || isLoading()"
+                (click)="goToPage(pagination().page - 1)"
+              >
+                Previous
+              </button>
+              <span>Page {{ pagination().page }} of {{ pagination().pages }}</span>
+              <button
+                class="page-button"
+                type="button"
+                [disabled]="!pagination().hasNextPage || isLoading()"
+                (click)="goToPage(pagination().page + 1)"
+              >
+                Next
+              </button>
+            </nav>
+          }
         } @else {
           <div class="empty-state">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -452,6 +794,12 @@
                 Loading films
               } @else if (loadError()) {
                 Could not load films
+              } @else if (showWatchlist()) {
+                @if (savedCount() > 0) {
+                  No watchlist films match
+                } @else {
+                  Your watchlist is empty
+                }
               } @else {
                 No films found
               }
@@ -461,6 +809,8 @@
                 Connecting to your collection...
               } @else if (loadError()) {
                 {{ loadError() }}
+              } @else if (showWatchlist()) {
+                Try changing or clearing your filters.
               } @else {
                 Try another title or clear the genre filter.
               }
@@ -519,6 +869,54 @@
               </div>
               <div>
                 <span>STARRING</span><strong>{{ movie.cast.join(', ') || 'Not listed' }}</strong>
+              </div>
+              <div>
+                <span>ROTTEN TOMATOES AUDIENCE SCORE</span>
+                <strong>
+                  {{
+                    movie.tomatoes.viewerMeter === null
+                      ? 'Not rated'
+                      : movie.tomatoes.viewerMeter + '%'
+                  }}
+                </strong>
+              </div>
+              <div>
+                <span>ROTTEN TOMATOES AUDIENCE RATING</span>
+                <strong>
+                  {{
+                    movie.tomatoes.viewerRating === null
+                      ? 'Not rated'
+                      : movie.tomatoes.viewerRating +
+                        '/5' +
+                        (movie.tomatoes.viewerNumReviews === null
+                          ? ''
+                          : ' · ' + movie.tomatoes.viewerNumReviews.toLocaleString() + ' ratings')
+                  }}
+                </strong>
+              </div>
+              <div>
+                <span>ROTTEN TOMATOES TOMATOMETER</span>
+                <strong>
+                  {{
+                    movie.tomatoes.criticMeter === null
+                      ? 'Not rated'
+                      : movie.tomatoes.criticMeter +
+                        '%' +
+                        (movie.tomatoes.criticNumReviews === null
+                          ? ''
+                          : ' · ' + movie.tomatoes.criticNumReviews.toLocaleString() + ' reviews')
+                  }}
+                </strong>
+              </div>
+              <div>
+                <span>ROTTEN TOMATOES CRITIC RATING</span>
+                <strong>
+                  {{
+                    movie.tomatoes.criticRating === null
+                      ? 'Not rated'
+                      : movie.tomatoes.criticRating + '/10'
+                  }}
+                </strong>
               </div>
             </div>
           </div>

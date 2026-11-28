@@ -9,7 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { map, type Subscription } from 'rxjs';
+import { forkJoin, map, of, type Subscription } from 'rxjs';
 import { AuthApi, type AuthSession } from '../../../../core/auth-api';
 
 interface Movie {
@@ -20,8 +20,22 @@ interface Movie {
   rating: number;
   runtime: number;
   plot: string;
+  plotForFiltering: string;
   director: string;
+  directors: string[];
   cast: string[];
+  rated: string;
+  type: string;
+  metacritic: number | null;
+  tomatoes: {
+    viewerMeter: number | null;
+    viewerRating: number | null;
+    viewerNumReviews: number | null;
+    criticMeter: number | null;
+    criticRating: number | null;
+    criticNumReviews: number | null;
+  };
+  released: string;
   posterUrl: string;
 }
 
@@ -32,9 +46,121 @@ interface MovieComment {
   date: string;
 }
 
-const genres = ['All films', 'Drama', 'Mystery', 'Comedy', 'Adventure', 'Thriller', 'Romance'];
+interface MoviePagination {
+  page: number;
+  limit: number;
+  total: number;
+  pages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
+
+interface MoviePage {
+  movies: Movie[];
+  pagination: MoviePagination;
+}
+
+type AdvancedSearchField =
+  | 'title'
+  | 'plot'
+  | 'directors'
+  | 'cast'
+  | 'rated'
+  | 'type'
+  | 'yearMin'
+  | 'yearMax'
+  | 'runtimeMin'
+  | 'runtimeMax'
+  | 'imdbRatingMin'
+  | 'imdbRatingMax'
+  | 'metacriticMin'
+  | 'metacriticMax'
+  | 'tomatoesMeterMin'
+  | 'tomatoesMeterMax'
+  | 'tomatoesRatingMin'
+  | 'tomatoesRatingMax';
+
+type AdvancedSearchDraft = Record<AdvancedSearchField, string>;
+
+interface AdvancedSearchFilters {
+  title?: string;
+  plot?: string;
+  directors?: string;
+  cast?: string;
+  rated?: string;
+  type?: string;
+  yearMin?: number;
+  yearMax?: number;
+  runtimeMin?: number;
+  runtimeMax?: number;
+  imdbRatingMin?: number;
+  imdbRatingMax?: number;
+  metacriticMin?: number;
+  metacriticMax?: number;
+  tomatoesMeterMin?: number;
+  tomatoesMeterMax?: number;
+  tomatoesRatingMin?: number;
+  tomatoesRatingMax?: number;
+  sort?:
+    | 'title'
+    | 'year'
+    | 'runtime'
+    | 'released'
+    | 'metacritic'
+    | 'imdbRating'
+    | 'tomatoesMeter'
+    | 'tomatoesRating';
+  order?: 'asc' | 'desc';
+}
+
+const allFilmsGenre = 'All films';
+const moviesPerPage = 30;
+const emptyAdvancedSearch: AdvancedSearchDraft = {
+  title: '',
+  plot: '',
+  directors: '',
+  cast: '',
+  rated: '',
+  type: '',
+  yearMin: '',
+  yearMax: '',
+  runtimeMin: '',
+  runtimeMax: '',
+  imdbRatingMin: '',
+  imdbRatingMax: '',
+  metacriticMin: '',
+  metacriticMax: '',
+  tomatoesMeterMin: '',
+  tomatoesMeterMax: '',
+  tomatoesRatingMin: '',
+  tomatoesRatingMax: '',
+};
+const movieSortOptions = [
+  { value: 'year', label: 'Newest year' },
+  { value: 'imdbRating', label: 'Top rated' },
+  { value: 'title', label: 'Title' },
+  { value: 'runtime', label: 'Runtime' },
+  { value: 'released', label: 'Release date' },
+  { value: 'metacritic', label: 'Metacritic score' },
+  { value: 'tomatoesMeter', label: 'Rotten Tomatoes audience score' },
+  { value: 'tomatoesRating', label: 'Rotten Tomatoes audience rating' },
+] as const;
+const emptyPagination: MoviePagination = {
+  page: 1,
+  limit: moviesPerPage,
+  total: 0,
+  pages: 0,
+  hasNextPage: false,
+  hasPrevPage: false,
+};
 const watchlistStorageKey = 'mosaic.watchlist.v1';
 const authStorageKey = 'mosaic.auth.v1';
+
+function getWatchlistStorageKey(userId: string | null): string {
+  return userId
+    ? `${watchlistStorageKey}.user.${encodeURIComponent(userId)}`
+    : `${watchlistStorageKey}.guest`;
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -57,9 +183,26 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
+function asOptionalNumber(value: unknown): number | null {
+  if (
+    (typeof value !== 'number' && typeof value !== 'string') ||
+    value === '' ||
+    (typeof value === 'string' && !value.trim())
+  ) {
+    return null;
+  }
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function normalizeMovie(value: unknown, index: number): Movie {
   const movie = asRecord(value);
   const imdb = asRecord(movie['imdb']);
+  const tomatoes = asRecord(movie['tomatoes']);
+  const tomatoesViewer = asRecord(tomatoes['viewer']);
+  const tomatoesCritic = asRecord(tomatoes['critic']);
+  const directors = asStringArray(movie['directors'] ?? movie['director']);
+  const metacritic = Number(movie['metacritic']);
 
   return {
     id: asString(movie['_id'] ?? movie['id'], `movie-${index}`),
@@ -69,8 +212,25 @@ function normalizeMovie(value: unknown, index: number): Movie {
     rating: Number(imdb['rating'] ?? movie['rating'] ?? movie['vote_average']) || 0,
     runtime: Number(movie['runtime']) || 0,
     plot: asString(movie['fullplot'] ?? movie['plot'] ?? movie['overview']),
-    director: asString(movie['director'] ?? asStringArray(movie['directors'])[0]),
+    plotForFiltering: asString(movie['plot']),
+    director: asString(movie['director'] ?? directors[0]),
+    directors,
     cast: asStringArray(movie['cast'] ?? movie['actors']),
+    rated: asString(movie['rated']),
+    type: asString(movie['type']),
+    metacritic:
+      Number.isFinite(metacritic) && movie['metacritic'] !== null && movie['metacritic'] !== undefined
+        ? metacritic
+        : null,
+    tomatoes: {
+      viewerMeter: asOptionalNumber(tomatoesViewer['meter']),
+      viewerRating: asOptionalNumber(tomatoesViewer['rating']),
+      viewerNumReviews: asOptionalNumber(tomatoesViewer['numReviews']),
+      criticMeter: asOptionalNumber(tomatoesCritic['meter']),
+      criticRating: asOptionalNumber(tomatoesCritic['rating']),
+      criticNumReviews: asOptionalNumber(tomatoesCritic['numReviews']),
+    },
+    released: asString(movie['released']),
     posterUrl: asString(
       movie['posterUrl'] ?? movie['poster_url'] ?? movie['poster'] ?? movie['image'],
     ),
@@ -102,6 +262,61 @@ function unwrapMovies(payload: unknown): unknown[] {
   return [];
 }
 
+function normalizeMoviePage(payload: unknown, requestedPage: number): MoviePage {
+  const record = asRecord(payload);
+  const rawPagination = record['pagination'];
+
+  if (rawPagination === undefined) {
+    if (Array.isArray(record['data'])) {
+      throw new Error('The server returned an invalid movie list response.');
+    }
+
+    const movies = unwrapMovies(payload).map(normalizeMovie);
+    const pages = movies.length > 0 ? 1 : 0;
+    return {
+      movies,
+      pagination: {
+        page: requestedPage,
+        limit: moviesPerPage,
+        total: movies.length,
+        pages,
+        hasNextPage: false,
+        hasPrevPage: requestedPage > 1,
+      },
+    };
+  }
+
+  const pagination = asRecord(rawPagination);
+  if (!Array.isArray(record['data'])) {
+    throw new Error('The server returned an invalid movie list response.');
+  }
+
+  const { page, limit, total, pages, hasNextPage, hasPrevPage } = pagination;
+  if (
+    typeof page !== 'number' ||
+    typeof limit !== 'number' ||
+    typeof total !== 'number' ||
+    typeof pages !== 'number' ||
+    !Number.isInteger(page) ||
+    !Number.isInteger(limit) ||
+    !Number.isInteger(total) ||
+    !Number.isInteger(pages) ||
+    page < 1 ||
+    limit < 1 ||
+    total < 0 ||
+    pages < 0 ||
+    typeof hasNextPage !== 'boolean' ||
+    typeof hasPrevPage !== 'boolean'
+  ) {
+    throw new Error('The server returned invalid movie pagination data.');
+  }
+
+  return {
+    movies: record['data'].map(normalizeMovie),
+    pagination: { page, limit, total, pages, hasNextPage, hasPrevPage },
+  };
+}
+
 function unwrapComments(payload: unknown): unknown[] {
   if (Array.isArray(payload)) {
     return payload;
@@ -117,9 +332,11 @@ function unwrapComments(payload: unknown): unknown[] {
   return [];
 }
 
-function readSavedMovieIds(): string[] {
+function readSavedMovieIds(userId: string | null): string[] {
   try {
-    const stored = window.localStorage.getItem(watchlistStorageKey);
+    const stored =
+      window.localStorage.getItem(getWatchlistStorageKey(userId)) ??
+      (userId === null ? window.localStorage.getItem(watchlistStorageKey) : null);
     if (!stored) {
       return [];
     }
@@ -159,6 +376,114 @@ function readSavedAuthSession(): AuthSession | null {
   }
 }
 
+function matchesText(value: string, filter: string): boolean {
+  return value.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
+}
+
+function filterWatchlistMovies(
+  movies: Movie[],
+  search: string,
+  genres: string[],
+  filters: AdvancedSearchFilters,
+): Movie[] {
+  const searchTerm = search.trim();
+  return movies.filter((movie) => {
+    const searchableFields = [movie.title, ...movie.directors, ...movie.genres];
+    if (searchTerm && !searchableFields.some((value) => matchesText(value, searchTerm))) {
+      return false;
+    }
+    if (!genres.every((genre) => movie.genres.includes(genre))) {
+      return false;
+    }
+    if (filters.title && !matchesText(movie.title, filters.title)) {
+      return false;
+    }
+    if (filters.plot && !matchesText(movie.plotForFiltering, filters.plot)) {
+      return false;
+    }
+    if (filters.directors && !movie.directors.includes(filters.directors)) {
+      return false;
+    }
+    if (filters.cast && !movie.cast.includes(filters.cast)) {
+      return false;
+    }
+    if (filters.rated && movie.rated !== filters.rated) {
+      return false;
+    }
+    if (filters.type && movie.type !== filters.type) {
+      return false;
+    }
+
+    const rangeFilters = [
+      [movie.year, filters.yearMin, filters.yearMax],
+      [movie.runtime, filters.runtimeMin, filters.runtimeMax],
+      [movie.rating, filters.imdbRatingMin, filters.imdbRatingMax],
+      [movie.metacritic, filters.metacriticMin, filters.metacriticMax],
+      [movie.tomatoes.viewerMeter, filters.tomatoesMeterMin, filters.tomatoesMeterMax],
+      [movie.tomatoes.viewerRating, filters.tomatoesRatingMin, filters.tomatoesRatingMax],
+    ] as const;
+    return rangeFilters.every(([value, minimum, maximum]) => {
+      if (minimum === undefined && maximum === undefined) {
+        return true;
+      }
+      return (
+        value !== null &&
+        (minimum === undefined || value >= minimum) &&
+        (maximum === undefined || value <= maximum)
+      );
+    });
+  });
+}
+
+function getMovieSortValue(
+  movie: Movie,
+  sort: NonNullable<AdvancedSearchFilters['sort']>,
+): number | string | null {
+  switch (sort) {
+    case 'title':
+      return movie.title.toLocaleLowerCase();
+    case 'runtime':
+      return movie.runtime;
+    case 'metacritic':
+      return movie.metacritic;
+    case 'released':
+      return Date.parse(movie.released) || movie.year;
+    case 'imdbRating':
+      return movie.rating;
+    case 'tomatoesMeter':
+      return movie.tomatoes.viewerMeter;
+    case 'tomatoesRating':
+      return movie.tomatoes.viewerRating;
+    case 'year':
+    default:
+      return movie.year;
+  }
+}
+
+function sortWatchlistMovies(
+  movies: Movie[],
+  filters: AdvancedSearchFilters,
+  sortByRating: boolean,
+): Movie[] {
+  const sort = filters.sort ?? (sortByRating ? 'imdbRating' : 'year');
+  const direction = filters.sort ? filters.order ?? 'desc' : 'desc';
+  return [...movies].sort((first, second) => {
+    const firstValue = getMovieSortValue(first, sort);
+    const secondValue = getMovieSortValue(second, sort);
+    if (firstValue === null || secondValue === null) {
+      if (firstValue === secondValue) {
+        return 0;
+      }
+      return firstValue === null ? 1 : -1;
+    }
+    const comparison =
+      typeof firstValue === 'string' && typeof secondValue === 'string'
+        ? firstValue.localeCompare(secondValue)
+        : Number(firstValue) - Number(secondValue);
+    return direction === 'asc' ? comparison : -comparison;
+  });
+}
+
 @Component({
   host: {
     '(document:keydown.escape)': 'closeOverlays()',
@@ -172,16 +497,46 @@ export class DiscoverPage {
   private readonly authApi = inject(AuthApi);
   private readonly elementRef = inject(ElementRef<HTMLElement>);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly savedMovieIds = signal(readSavedMovieIds());
+  protected readonly authSession = signal<AuthSession | null>(readSavedAuthSession());
+  private readonly savedMovieIds = signal(
+    readSavedMovieIds(this.authSession()?.user.id ?? null),
+  );
+  private readonly watchlistMovieCache = new Map<string, Movie>();
+  private readonly failedPosterUrls = signal(new Set<string>());
   private commentsRequest?: Subscription;
+  private moviesRequest?: Subscription;
+  private searchTimeout?: number;
 
-  protected readonly genres = genres;
+  protected readonly genres = signal<string[]>([]);
+  protected readonly movieSortOptions = movieSortOptions;
+  protected readonly visibleGenres = computed(() => {
+    const searchTerm = this.genreSearch().trim().toLocaleLowerCase();
+    return this.genres().filter((genre) => genre.toLocaleLowerCase().includes(searchTerm));
+  });
+  protected readonly genreOptions = computed(() => [allFilmsGenre, ...this.genres()]);
   protected readonly movies = signal<Movie[]>([]);
+  protected readonly pagination = signal(emptyPagination);
+  protected readonly currentPage = signal(1);
   protected readonly isLoading = signal(true);
   protected readonly loadError = signal('');
   protected readonly search = signal('');
-  protected readonly activeGenre = signal('All films');
+  protected readonly genreSearch = signal('');
+  protected readonly genresError = signal('');
+  protected readonly activeGenres = signal<string[]>([]);
   protected readonly sortByRating = signal(false);
+  protected readonly advancedSearchOpen = signal(false);
+  protected readonly advancedSearchDraft = signal(emptyAdvancedSearch);
+  protected readonly advancedFilters = signal<AdvancedSearchFilters>({});
+  protected readonly advancedSearchError = signal('');
+  protected readonly hasAdvancedFilters = computed(() =>
+    Object.keys(this.advancedFilters()).some((key) => key !== 'sort' && key !== 'order'),
+  );
+  protected readonly selectedSort = computed(
+    () => this.advancedFilters().sort ?? (this.sortByRating() ? 'imdbRating' : 'year'),
+  );
+  protected readonly selectedSortOrder = computed(
+    () => this.advancedFilters().order ?? 'desc',
+  );
   protected readonly showWatchlist = signal(false);
   protected readonly selectedMovie = signal<Movie | null>(null);
   protected readonly comments = signal<MovieComment[]>([]);
@@ -193,7 +548,6 @@ export class DiscoverPage {
   protected readonly commentLoadError = signal('');
   protected readonly accountMenuOpen = signal(false);
   protected readonly authView = signal<'login' | 'register'>('login');
-  protected readonly authSession = signal<AuthSession | null>(readSavedAuthSession());
   protected readonly authEmail = signal('');
   protected readonly authUsername = signal('');
   protected readonly authPassword = signal('');
@@ -204,47 +558,158 @@ export class DiscoverPage {
   protected readonly savedCount = computed(() => this.savedMovieIds().length);
   protected readonly featuredMovie = computed(() => this.movies()[0] ?? null);
   protected readonly filteredMovies = computed(() => {
-    const term = this.search().trim().toLowerCase();
-    const genre = this.activeGenre();
-    const watchlist = this.showWatchlist();
-    const savedIds = this.savedMovieIds();
-    const sortByRating = this.sortByRating();
-
-    return this.movies()
-      .filter((movie) => {
-        const matchesSearch =
-          !term ||
-          [movie.title, movie.director, ...movie.genres].some((value) =>
-            value.toLowerCase().includes(term),
-          );
-        const matchesGenre = genre === 'All films' || movie.genres.includes(genre);
-        const matchesWatchlist = !watchlist || savedIds.includes(movie.id);
-        return matchesSearch && matchesGenre && matchesWatchlist;
-      })
-      .sort((first, second) =>
-        sortByRating ? second.rating - first.rating : second.year - first.year,
-      );
+    return this.movies();
   });
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      if (this.searchTimeout !== undefined) {
+        window.clearTimeout(this.searchTimeout);
+      }
+    });
     effect(() => {
       try {
-        window.localStorage.setItem(watchlistStorageKey, JSON.stringify(this.savedMovieIds()));
+        const userId = this.authSession()?.user.id ?? null;
+        window.localStorage.setItem(
+          getWatchlistStorageKey(userId),
+          JSON.stringify(this.savedMovieIds()),
+        );
       } catch {
         return;
       }
     });
+    this.loadGenres();
     this.loadMovies();
   }
 
+  private loadGenres(): void {
+    this.http
+      .get<unknown>('/api/movies/genres')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (payload) => {
+          const values = asRecord(payload)['genres'];
+          if (
+            !Array.isArray(values) ||
+            !values.every((genre: unknown): genre is string => typeof genre === 'string')
+          ) {
+            this.genresError.set('The server returned an invalid genres response.');
+            return;
+          }
+
+          this.genres.set(
+            [...new Set(values.map((genre: string) => genre.trim()).filter(Boolean))].sort(
+              (first, second) => first.localeCompare(second),
+            ),
+          );
+          this.genresError.set('');
+        },
+        error: (error: unknown) => {
+          this.genresError.set(
+            error instanceof HttpErrorResponse
+              ? `Could not load genres: Request failed (${error.status}).`
+              : 'Could not load genres.',
+          );
+        },
+      });
+  }
+
   protected loadMovies(): void {
+    if (this.searchTimeout !== undefined) {
+      window.clearTimeout(this.searchTimeout);
+      this.searchTimeout = undefined;
+    }
+    this.moviesRequest?.unsubscribe();
     this.isLoading.set(true);
     this.loadError.set('');
+    this.movies.set([]);
 
-    this.http
-      .get<unknown>('/api/movies', { params: { limit: '30' } })
+    if (this.showWatchlist()) {
+      this.loadWatchlist();
+      return;
+    }
+
+    const selectedGenres = this.activeGenres();
+    const page = this.currentPage();
+    this.moviesRequest = this.http
+      .get<unknown>('/api/movies', {
+        params: {
+          page: String(page),
+          limit: String(moviesPerPage),
+          sort: this.selectedSort(),
+          order: this.selectedSortOrder(),
+          ...(this.search().trim() ? { search: this.search().trim() } : {}),
+          ...(selectedGenres.length > 0 ? { genres: selectedGenres.join(',') } : {}),
+          ...this.advancedQueryParams(),
+        },
+      })
       .pipe(
-        map((payload) => unwrapMovies(payload).map(normalizeMovie)),
+        map((payload) => normalizeMoviePage(payload, page)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: (result) => {
+          this.movies.set(result.movies);
+          this.pagination.set(result.pagination);
+          this.currentPage.set(result.pagination.page);
+        },
+        error: (error: unknown) => {
+          this.isLoading.set(false);
+          this.loadError.set(
+            error instanceof HttpErrorResponse
+              ? `Request failed (${error.status}).`
+              : error instanceof Error
+                ? error.message
+                : 'Could not load films.',
+          );
+        },
+        complete: () => this.isLoading.set(false),
+      });
+  }
+
+  private loadWatchlist(): void {
+    const savedIds = this.savedMovieIds();
+    const missingIds = savedIds.filter((id) => !this.watchlistMovieCache.has(id));
+    const requests = missingIds.map((id) =>
+      this.http
+        .get<unknown>(`/api/movies/${encodeURIComponent(id)}`)
+        .pipe(map((payload) => [id, normalizeMovie(payload, 0)] as const)),
+    );
+    const loadedMovies$ =
+      requests.length > 0
+        ? forkJoin(requests)
+        : of([] as readonly (readonly [string, Movie])[]);
+
+    this.moviesRequest = loadedMovies$
+      .pipe(
+        map((loadedMovies) => {
+          loadedMovies.forEach(([id, movie]) => this.watchlistMovieCache.set(id, movie));
+          const movies = savedIds
+            .map((id) => this.watchlistMovieCache.get(id))
+            .filter((movie): movie is Movie => movie !== undefined);
+          const filteredMovies = sortWatchlistMovies(
+            filterWatchlistMovies(
+              movies,
+              this.search(),
+              this.activeGenres(),
+              this.advancedFilters(),
+            ),
+            this.advancedFilters(),
+            this.sortByRating(),
+          );
+          const pages = Math.ceil(filteredMovies.length / moviesPerPage);
+          const page = Math.min(this.currentPage(), Math.max(pages, 1));
+          this.currentPage.set(page);
+          this.pagination.set({
+            page,
+            limit: moviesPerPage,
+            total: filteredMovies.length,
+            pages,
+            hasNextPage: page < pages,
+            hasPrevPage: page > 1,
+          });
+          return filteredMovies.slice((page - 1) * moviesPerPage, page * moviesPerPage);
+        }),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
@@ -254,7 +719,9 @@ export class DiscoverPage {
           this.loadError.set(
             error instanceof HttpErrorResponse
               ? `Request failed (${error.status}).`
-              : 'Could not load films.',
+              : error instanceof Error
+                ? error.message
+                : 'Could not load films.',
           );
         },
         complete: () => this.isLoading.set(false),
@@ -263,6 +730,14 @@ export class DiscoverPage {
 
   protected setSearch(value: string): void {
     this.search.set(value);
+    if (this.searchTimeout !== undefined) {
+      window.clearTimeout(this.searchTimeout);
+    }
+    this.searchTimeout = window.setTimeout(() => {
+      this.searchTimeout = undefined;
+      this.currentPage.set(1);
+      this.loadMovies();
+    }, 300);
   }
 
   protected onSearchInput(event: Event): void {
@@ -271,33 +746,225 @@ export class DiscoverPage {
     }
   }
 
-  protected showTopRated(): void {
-    this.sortByRating.set(true);
+  protected showDiscover(): void {
     this.showWatchlist.set(false);
+    this.currentPage.set(1);
+    this.loadMovies();
   }
 
-  protected toggleSort(): void {
-    this.sortByRating.update((enabled) => !enabled);
+  private advancedQueryParams(): Record<string, string> {
+    const filters = this.advancedFilters();
+    const params: Record<string, string> = {};
+    for (const field of ['title', 'plot', 'directors', 'cast', 'rated', 'type'] as const) {
+      const value = filters[field]?.trim();
+      if (value) {
+        params[field] = value;
+      }
+    }
+    for (const field of [
+      'yearMin',
+      'yearMax',
+      'runtimeMin',
+      'runtimeMax',
+      'imdbRatingMin',
+      'imdbRatingMax',
+      'metacriticMin',
+      'metacriticMax',
+      'tomatoesMeterMin',
+      'tomatoesMeterMax',
+      'tomatoesRatingMin',
+      'tomatoesRatingMax',
+    ] as const) {
+      const value = filters[field];
+      if (value !== undefined) {
+        params[field] = String(value);
+      }
+    }
+    return params;
   }
 
-  protected chooseGenre(genre: string): void {
-    this.activeGenre.set(genre);
-    this.showWatchlist.set(false);
+  protected updateAdvancedSearchField(field: AdvancedSearchField, value: string): void {
+    this.advancedSearchDraft.update((draft) => ({ ...draft, [field]: value }));
+    this.advancedSearchError.set('');
+  }
+
+  protected onAdvancedSearchInput(field: AdvancedSearchField, event: Event): void {
+    if (event.target instanceof HTMLInputElement) {
+      this.updateAdvancedSearchField(field, event.target.value);
+    }
+  }
+
+  protected submitAdvancedSearch(event: Event): void {
+    event.preventDefault();
+    const draft = this.advancedSearchDraft();
+    const ranges = [
+      ['yearMin', 'yearMax', 'Minimum year must be no greater than maximum year.'],
+      ['runtimeMin', 'runtimeMax', 'Minimum runtime must be no greater than maximum runtime.'],
+      [
+        'imdbRatingMin',
+        'imdbRatingMax',
+        'Minimum IMDb rating must be no greater than maximum rating.',
+      ],
+      [
+        'metacriticMin',
+        'metacriticMax',
+        'Minimum Metacritic score must be no greater than maximum score.',
+      ],
+      [
+        'tomatoesMeterMin',
+        'tomatoesMeterMax',
+        'Minimum Rotten Tomatoes audience score must be no greater than maximum score.',
+      ],
+      [
+        'tomatoesRatingMin',
+        'tomatoesRatingMax',
+        'Minimum Rotten Tomatoes audience rating must be no greater than maximum rating.',
+      ],
+    ] as const;
+    for (const [minimumField, maximumField, message] of ranges) {
+      const minimum = draft[minimumField];
+      const maximum = draft[maximumField];
+      if (minimum && maximum && Number(minimum) > Number(maximum)) {
+        this.advancedSearchError.set(message);
+        return;
+      }
+    }
+
+    const filters: AdvancedSearchFilters = {
+      sort: this.selectedSort(),
+      order: this.selectedSortOrder(),
+    };
+    for (const field of ['title', 'plot', 'directors', 'cast', 'rated', 'type'] as const) {
+      const value = draft[field].trim();
+      if (value) {
+        filters[field] = value;
+      }
+    }
+    for (const field of [
+      'yearMin',
+      'yearMax',
+      'runtimeMin',
+      'runtimeMax',
+      'imdbRatingMin',
+      'imdbRatingMax',
+      'metacriticMin',
+      'metacriticMax',
+      'tomatoesMeterMin',
+      'tomatoesMeterMax',
+      'tomatoesRatingMin',
+      'tomatoesRatingMax',
+    ] as const) {
+      const value = draft[field];
+      if (value !== '') {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue)) {
+          this.advancedSearchError.set('Enter valid numbers for the range filters.');
+          return;
+        }
+        filters[field] = numericValue;
+      }
+    }
+
+    this.advancedSearchError.set('');
+    this.advancedFilters.set(filters);
+    this.currentPage.set(1);
+    this.loadMovies();
+  }
+
+  protected clearAdvancedSearch(): void {
+    this.advancedSearchDraft.set({ ...emptyAdvancedSearch });
+    this.advancedSearchError.set('');
+    this.advancedFilters.update((filters) => ({
+      sort: filters.sort,
+      order: filters.order,
+    }));
+    this.currentPage.set(1);
+    this.loadMovies();
+  }
+
+  protected updateMovieSort(event: Event): void {
+    if (!(event.target instanceof HTMLSelectElement)) {
+      return;
+    }
+    const value = event.target.value;
+    const option = movieSortOptions.find((sortOption) => sortOption.value === value);
+    if (!option) {
+      return;
+    }
+    const sort = option.value;
+    this.sortByRating.set(sort === 'imdbRating');
+    this.advancedFilters.update((filters) => ({ ...filters, sort }));
+    this.currentPage.set(1);
+    this.loadMovies();
+  }
+
+  protected updateSortOrder(event: Event): void {
+    if (!(event.target instanceof HTMLSelectElement)) {
+      return;
+    }
+    const value = event.target.value;
+    if (value !== 'asc' && value !== 'desc') {
+      return;
+    }
+    this.advancedFilters.update((filters) => ({ ...filters, order: value }));
+    this.currentPage.set(1);
+    this.loadMovies();
+  }
+
+  protected onGenreSearchInput(event: Event): void {
+    if (event.target instanceof HTMLInputElement) {
+      this.genreSearch.set(event.target.value);
+    }
   }
 
   protected toggleGenre(genre: string): void {
-    this.activeGenre.set(this.activeGenre() === genre ? 'All films' : genre);
-    this.showWatchlist.set(false);
+    if (genre === allFilmsGenre) {
+      this.activeGenres.set([]);
+    } else {
+      this.activeGenres.update((selected) =>
+        selected.includes(genre)
+          ? selected.filter((selectedGenre) => selectedGenre !== genre)
+          : [...selected, genre],
+      );
+    }
+    this.currentPage.set(1);
+    this.loadMovies();
+  }
+
+  protected goToPage(page: number): void {
+    const pagination = this.pagination();
+    if (this.isLoading() || page < 1 || page > pagination.pages) {
+      return;
+    }
+    if (this.searchTimeout !== undefined) {
+      window.clearTimeout(this.searchTimeout);
+      this.searchTimeout = undefined;
+      page = 1;
+    }
+    this.currentPage.set(page);
+    this.loadMovies();
+  }
+
+  protected isGenreSelected(genre: string): boolean {
+    return genre === allFilmsGenre
+      ? this.activeGenres().length === 0
+      : this.activeGenres().includes(genre);
   }
 
   protected toggleWatchlist(): void {
     this.showWatchlist.update((visible) => !visible);
+    this.currentPage.set(1);
+    this.loadMovies();
   }
 
   protected toggleSaved(movieId: string): void {
     this.savedMovieIds.update((savedIds) =>
       savedIds.includes(movieId) ? savedIds.filter((id) => id !== movieId) : [...savedIds, movieId],
     );
+    if (this.showWatchlist()) {
+      this.currentPage.set(1);
+      this.loadMovies();
+    }
   }
 
   protected openMovie(movie: Movie): void {
@@ -427,6 +1094,20 @@ export class DiscoverPage {
     return this.savedMovieIds().includes(movieId);
   }
 
+  protected isPosterUnavailable(posterUrl: string): boolean {
+    return this.failedPosterUrls().has(posterUrl);
+  }
+
+  protected onPosterError(event: Event): void {
+    if (!(event.target instanceof HTMLImageElement)) {
+      return;
+    }
+    const posterUrl = event.target.getAttribute('src');
+    if (posterUrl) {
+      this.failedPosterUrls.update((failedUrls) => new Set(failedUrls).add(posterUrl));
+    }
+  }
+
   protected featuredBackground(movie: Movie): string {
     const image = movie.posterUrl ? `, url("${movie.posterUrl}")` : '';
     return `linear-gradient(90deg, rgba(18, 33, 29, .98) 0%, rgba(18, 33, 29, .88) 39%, rgba(18, 33, 29, .08) 100%)${image}`;
@@ -491,7 +1172,12 @@ export class DiscoverPage {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (session) => {
+          this.savedMovieIds.set(readSavedMovieIds(session.user.id));
           this.authSession.set(session);
+          if (this.showWatchlist()) {
+            this.currentPage.set(1);
+            this.loadMovies();
+          }
           this.authPassword.set('');
           this.confirmPassword.set('');
           this.accountMenuOpen.set(false);
@@ -567,7 +1253,12 @@ export class DiscoverPage {
   }
 
   private finishLogout(message: string): void {
+    this.savedMovieIds.set(readSavedMovieIds(null));
     this.authSession.set(null);
+    if (this.showWatchlist()) {
+      this.currentPage.set(1);
+      this.loadMovies();
+    }
     try {
       window.localStorage.removeItem(authStorageKey);
     } catch {
