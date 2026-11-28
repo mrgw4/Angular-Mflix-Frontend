@@ -115,6 +115,7 @@ interface AdvancedSearchFilters {
 
 const allFilmsGenre = 'All films';
 const moviesPerPage = 30;
+const commentsPerPage = 20;
 const emptyAdvancedSearch: AdvancedSearchDraft = {
   title: '',
   plot: '',
@@ -542,7 +543,6 @@ export class DiscoverPage {
   protected readonly comments = signal<MovieComment[]>([]);
   protected readonly commentsLoading = signal(false);
   protected readonly commentLoading = signal(false);
-  protected readonly commentName = signal('');
   protected readonly commentText = signal('');
   protected readonly commentError = signal('');
   protected readonly commentLoadError = signal('');
@@ -1008,9 +1008,9 @@ export class DiscoverPage {
   protected submitComment(event: SubmitEvent): void {
     event.preventDefault();
     const movie = this.selectedMovie();
-    const name = this.commentName().trim();
+    const session = this.authSession();
     const text = this.commentText().trim();
-    if (!movie || !name || !text || this.commentLoading()) {
+    if (!movie || !session || !text || this.commentLoading()) {
       return;
     }
 
@@ -1019,8 +1019,9 @@ export class DiscoverPage {
     this.http
       .post<unknown>('/api/comments', {
         movie_id: movie.id,
-        name,
         text,
+      }, {
+        headers: { Authorization: `Bearer ${session.token}` },
       })
       .pipe(
         map((payload) => {
@@ -1032,7 +1033,7 @@ export class DiscoverPage {
       .subscribe({
         next: (comment) => {
           if (this.selectedMovie()?.id === movie.id) {
-            this.comments.update((current) => [comment, ...current]);
+            this.comments.update((current) => [comment, ...current].slice(0, commentsPerPage));
             this.commentText.set('');
           }
         },
@@ -1052,12 +1053,6 @@ export class DiscoverPage {
           }
         },
       });
-  }
-
-  protected onCommentNameInput(event: Event): void {
-    if (event.target instanceof HTMLInputElement) {
-      this.commentName.set(event.target.value);
-    }
   }
 
   protected onCommentTextInput(event: Event): void {

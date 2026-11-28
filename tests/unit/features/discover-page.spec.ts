@@ -64,6 +64,35 @@ function submit(form: HTMLFormElement): void {
   form.requestSubmit();
 }
 
+function signIn(
+  fixture: ComponentFixture<DiscoverPage>,
+  httpTesting: HttpTestingController,
+  name = 'Morgan',
+): void {
+  (
+    fixture.nativeElement.querySelector(
+      'button[aria-label="Open login menu"]',
+    ) as HTMLButtonElement
+  ).click();
+  fixture.detectChanges();
+  const email = `${name.toLocaleLowerCase().replace(/ /g, '.')}@example.com`;
+  setInputValue(
+    fixture.nativeElement.querySelector('[autocomplete="email"]') as HTMLInputElement,
+    email,
+  );
+  setInputValue(
+    fixture.nativeElement.querySelector('[autocomplete="current-password"]') as HTMLInputElement,
+    'correct-password',
+  );
+  fixture.detectChanges();
+  submit(fixture.nativeElement.querySelector('.account-form') as HTMLFormElement);
+  httpTesting.expectOne('/api/users/login').flush({
+    token: 'test-jwt',
+    user: { id: 'user-1', name, email },
+  });
+  fixture.detectChanges();
+}
+
 function movieTitles(fixture: ComponentFixture<DiscoverPage>): string[] {
   return Array.from(
     fixture.nativeElement.querySelectorAll('.movie-title') as NodeListOf<HTMLButtonElement>,
@@ -192,6 +221,7 @@ describe('DiscoverPage', () => {
   });
 
   it('loads and posts comments from the film details dialog', () => {
+    signIn(fixture, httpTesting);
     const viewButton = fixture.nativeElement.querySelector(
       'button[aria-label="View The Quiet Between"]',
     ) as HTMLButtonElement;
@@ -224,10 +254,6 @@ describe('DiscoverPage', () => {
     );
 
     setInputValue(
-      fixture.nativeElement.querySelector('[aria-label="Your name"]') as HTMLInputElement,
-      'Morgan',
-    );
-    setInputValue(
       fixture.nativeElement.querySelector('[aria-label="Your comment"]') as HTMLTextAreaElement,
       'The ending stayed with me.',
     );
@@ -240,9 +266,9 @@ describe('DiscoverPage', () => {
 
     const post = httpTesting.expectOne('/api/comments');
     expect(post.request.method).toBe('POST');
+    expect(post.request.headers.get('Authorization')).toBe('Bearer test-jwt');
     expect(post.request.body).toEqual({
       movie_id: 'movie-123',
-      name: 'Morgan',
       text: 'The ending stayed with me.',
     });
     post.flush({
@@ -1265,6 +1291,7 @@ describe('DiscoverPage', () => {
   });
 
   it('shows comment submission errors and clears them after a successful retry', () => {
+    signIn(fixture, httpTesting);
     (
       fixture.nativeElement.querySelector(
         'button[aria-label="View The Quiet Between"]',
@@ -1274,10 +1301,6 @@ describe('DiscoverPage', () => {
     httpTesting.expectOne('/api/comments?movieId=movie-123').flush({ comments: [] });
     fixture.detectChanges();
 
-    setInputValue(
-      fixture.nativeElement.querySelector('[aria-label="Your name"]') as HTMLInputElement,
-      'Morgan',
-    );
     setInputValue(
       fixture.nativeElement.querySelector('[aria-label="Your comment"]') as HTMLTextAreaElement,
       'A thoughtful comment.',
@@ -1300,7 +1323,6 @@ describe('DiscoverPage', () => {
   });
 
   it('ignores invalid comment events and guards against duplicate or unauthenticated actions', () => {
-    fixture.componentInstance['onCommentNameInput'](new Event('input'));
     fixture.componentInstance['onAuthInput'](new Event('input'), 'email');
     fixture.componentInstance['onPosterError'](new Event('error'));
     fixture.componentInstance['submitLogout']();
@@ -1316,15 +1338,11 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     httpTesting.expectOne('/api/comments?movieId=movie-123').flush([]);
     fixture.detectChanges();
-    const form = fixture.nativeElement.querySelector('.comment-form') as HTMLFormElement;
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    httpTesting.expectNone('/api/comments');
-
-    setInputValue(
-      fixture.nativeElement.querySelector('[aria-label="Your name"]') as HTMLInputElement,
-      'Morgan',
-    );
+    expect(fixture.nativeElement.querySelector('.comment-login-prompt')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.comment-form')).toBeNull();
+    signIn(fixture, httpTesting);
     fixture.detectChanges();
+    const form = fixture.nativeElement.querySelector('.comment-form') as HTMLFormElement;
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     httpTesting.expectNone('/api/comments');
 
@@ -1335,6 +1353,11 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     const post = httpTesting.expectOne('/api/comments');
+    expect(post.request.headers.get('Authorization')).toBe('Bearer test-jwt');
+    expect(post.request.body).toEqual({
+      movie_id: 'movie-123',
+      text: 'A comment that should be submitted once.',
+    });
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     httpTesting.expectNone('/api/comments');
     post.flush({ comment: { _id: 'comment-once', name: 'Morgan', text: 'Submitted once.' } });
@@ -1645,10 +1668,10 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Could not load comments.');
 
+    signIn(fixture, httpTesting);
     spyOn(http, 'post').and.returnValue(
       throwError(() => 'unexpected comment submission failure'),
     );
-    fixture.componentInstance['commentName'].set('Morgan');
     fixture.componentInstance['commentText'].set('A useful thought.');
     fixture.componentInstance['submitComment'](new SubmitEvent('submit'));
     fixture.detectChanges();

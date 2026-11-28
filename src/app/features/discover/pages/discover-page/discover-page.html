@@ -933,35 +933,41 @@
                 {{ comments().length }}
               </span>
             </div>
-            <form class="comment-form" (submit)="submitComment($event)">
-              <input
-                aria-label="Your name"
-                autocomplete="name"
-                required
-                maxlength="60"
-                placeholder="Your name"
-                [value]="commentName()"
-                (input)="onCommentNameInput($event)"
-              />
-              <textarea
-                aria-label="Your comment"
-                required
-                maxlength="1000"
-                placeholder="What stayed with you?"
-                rows="3"
-                [value]="commentText()"
-                (input)="onCommentTextInput($event)"
-              ></textarea>
-              @if (commentError()) {
-                <p class="comment-error" role="alert">{{ commentError() }}</p>
-              }
-              <button class="comment-submit" type="submit" [disabled]="commentLoading()">
-                {{ commentLoading() ? 'Posting...' : 'Post comment' }}
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m21 3-7.2 18-3.1-7.7L3 10.2 21 3Zm0 0L10.7 13.3" />
-                </svg>
-              </button>
-            </form>
+            @if (authSession()) {
+              <form class="comment-form" (submit)="submitComment($event)">
+                <textarea
+                  aria-label="Your comment"
+                  required
+                  maxlength="500"
+                  placeholder="What stayed with you?"
+                  rows="3"
+                  [value]="commentText()"
+                  (input)="onCommentTextInput($event)"
+                ></textarea>
+                @if (commentError()) {
+                  <p class="comment-error" role="alert">{{ commentError() }}</p>
+                }
+                <div class="comment-form-footer">
+                  <span class="comment-character-count">
+                    {{ commentText().length }} / 500 characters
+                  </span>
+                  <button
+                    class="comment-submit"
+                    type="submit"
+                    [disabled]="commentLoading() || !commentText().trim()"
+                  >
+                    {{ commentLoading() ? 'Posting...' : 'Post comment' }}
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m21 3-7.2 18-3.1-7.7L3 10.2 21 3Zm0 0L10.7 13.3" />
+                    </svg>
+                  </button>
+                </div>
+              </form>
+            } @else {
+              <p class="comment-login-prompt">
+                Log in from the account menu to post and manage your comments.
+              </p>
+            }
             <div class="comment-list" aria-live="polite">
               @if (commentsLoading()) {
                 <div class="no-comments">Loading comments...</div>
