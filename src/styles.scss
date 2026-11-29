@@ -1303,6 +1303,11 @@ a {
   border-top: 1px solid #edf0eb;
 }
 
+.comment-content {
+  min-width: 0;
+  flex: 1;
+}
+
 .comment-avatar {
   width: 27px;
   height: 27px;
@@ -1315,10 +1320,6 @@ a {
   font: 600 11px var(--display);
 }
 
-.comment-item > div:last-child {
-  min-width: 0;
-}
-
 .comment-author {
   display: flex;
   align-items: baseline;
@@ -1326,6 +1327,11 @@ a {
   color: #3a463e;
   font-size: 10px;
   font-weight: 600;
+}
+
+.comment-owner {
+  color: #477058;
+  font: 9px var(--mono);
 }
 
 .comment-author time {
@@ -1340,6 +1346,154 @@ a {
   font-size: 10px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.comment-edit,
+.comment-delete,
+.comment-edit-cancel,
+.comment-edit-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  color: #304c3b;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.comment-delete {
+  color: #a84436;
+  border-color: #ead8d4;
+}
+
+.comment-delete:disabled,
+.comment-edit:disabled,
+.comment-edit-save:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.comment-edit-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.comment-edit-form textarea {
+  width: 100%;
+  padding: 8px;
+  color: #18211e;
+  background: #f8f9f6;
+  border: 1px solid #e5e9e3;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 11px;
+  resize: vertical;
+}
+
+.comment-edit-actions,
+.comment-confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.comment-edit-save {
+  color: white;
+  background: #304c3b;
+  border-color: #304c3b;
+}
+
+.comment-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  color: #849087;
+  font: 9px var(--mono);
+}
+
+.comment-pagination button {
+  padding: 5px 8px;
+  color: #304c3b;
+  background: white;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.comment-pagination button:disabled {
+  color: #a0a8a1;
+  cursor: not-allowed;
+}
+
+.comment-confirmation-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 24, 19, 0.62);
+}
+
+.comment-confirmation {
+  width: min(390px, 100%);
+  padding: 24px;
+  background: white;
+  border-radius: 7px;
+  box-shadow: 0 25px 90px rgba(0, 0, 0, 0.25);
+}
+
+.comment-confirmation h2 {
+  margin: 8px 0;
+  color: #18211e;
+  font: 600 20px/1.2 var(--display);
+}
+
+.comment-confirmation p {
+  margin: 0;
+  color: #69736c;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.comment-confirmation-actions {
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.comment-confirmation-cancel,
+.comment-confirmation-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.comment-confirmation-cancel {
+  color: #304c3b;
+  background: white;
+}
+
+.comment-confirmation-delete {
+  color: white;
+  background: #a84436;
+  border-color: #a84436;
 }
 
 .no-comments {
@@ -3060,6 +3214,11 @@ a {
   border-top: 1px solid #edf0eb;
 }
 
+.comment-content {
+  min-width: 0;
+  flex: 1;
+}
+
 .comment-avatar {
   width: 27px;
   height: 27px;
@@ -3072,10 +3231,6 @@ a {
   font: 600 11px 'Space Grotesk', sans-serif;
 }
 
-.comment-item>div:last-child {
-  min-width: 0;
-}
-
 .comment-author {
   display: flex;
   align-items: baseline;
@@ -3083,6 +3238,11 @@ a {
   color: #3a463e;
   font-size: 10px;
   font-weight: 700;
+}
+
+.comment-owner {
+  color: #477058;
+  font: 9px 'DM Mono', monospace;
 }
 
 .comment-author time {
@@ -3096,6 +3256,154 @@ a {
   font-size: 10px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.comment-edit,
+.comment-delete,
+.comment-edit-cancel,
+.comment-edit-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  color: #304c3b;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.comment-delete {
+  color: #a84436;
+  border-color: #ead8d4;
+}
+
+.comment-delete:disabled,
+.comment-edit:disabled,
+.comment-edit-save:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.comment-edit-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.comment-edit-form textarea {
+  width: 100%;
+  padding: 8px;
+  color: #18211e;
+  background: #f8f9f6;
+  border: 1px solid #e5e9e3;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 11px;
+  resize: vertical;
+}
+
+.comment-edit-actions,
+.comment-confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.comment-edit-save {
+  color: white;
+  background: #304c3b;
+  border-color: #304c3b;
+}
+
+.comment-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  color: #849087;
+  font: 9px 'DM Mono', monospace;
+}
+
+.comment-pagination button {
+  padding: 5px 8px;
+  color: #304c3b;
+  background: white;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.comment-pagination button:disabled {
+  color: #a0a8a1;
+  cursor: not-allowed;
+}
+
+.comment-confirmation-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 24, 19, .62);
+}
+
+.comment-confirmation {
+  width: min(390px, 100%);
+  padding: 24px;
+  background: white;
+  border-radius: 7px;
+  box-shadow: 0 25px 90px rgba(0, 0, 0, .25);
+}
+
+.comment-confirmation h2 {
+  margin: 8px 0;
+  color: #18211e;
+  font: 600 20px/1.2 'Space Grotesk', sans-serif;
+}
+
+.comment-confirmation p {
+  margin: 0;
+  color: #69736c;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.comment-confirmation-actions {
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.comment-confirmation-cancel,
+.comment-confirmation-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid #d7dfd8;
+  border-radius: 3px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.comment-confirmation-cancel {
+  color: #304c3b;
+  background: white;
+}
+
+.comment-confirmation-delete {
+  color: white;
+  background: #a84436;
+  border-color: #a84436;
 }
 
 .no-comments {

@@ -930,7 +930,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-5 4v-4.2a2.5 2.5 0 0 1-2-2.3v-8Z" />
                 </svg>
-                {{ comments().length }}
+                {{ commentPagination().total }}
               </span>
             </div>
             @if (authSession()) {
@@ -977,12 +977,73 @@
                 @for (comment of comments(); track comment.id) {
                   <article class="comment-item">
                     <div class="comment-avatar">{{ comment.name.charAt(0).toUpperCase() }}</div>
-                    <div>
+                    <div class="comment-content">
                       <div class="comment-author">
-                        {{ comment.name }} <time>{{ commentDate(comment.date) }}</time>
+                        {{ comment.name }}
+                        @if (ownedCommentIds().has(comment.id)) {
+                          <span class="comment-owner">YOU</span>
+                        }
+                        <time>{{ commentDate(comment.date) }}</time>
                       </div>
-                      <p>{{ comment.text }}</p>
+                      @if (editingCommentId() === comment.id) {
+                        <form
+                          class="comment-edit-form"
+                          (submit)="saveComment($event, comment.id)"
+                        >
+                          <textarea
+                            [attr.aria-label]="'Edit comment by ' + comment.name"
+                            required
+                            maxlength="500"
+                            rows="3"
+                            [value]="editingCommentText()"
+                            (input)="onEditingCommentTextInput($event)"
+                          ></textarea>
+                          <div class="comment-edit-actions">
+                            <button
+                              class="comment-edit-cancel"
+                              type="button"
+                              [disabled]="savingCommentId() !== ''"
+                              (click)="cancelEditingComment()"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              class="comment-edit-save"
+                              type="submit"
+                              [disabled]="!editingCommentText().trim() || savingCommentId() !== '' || deletingCommentId() !== ''"
+                            >
+                              {{ savingCommentId() === comment.id ? 'Saving...' : 'Save' }}
+                            </button>
+                          </div>
+                        </form>
+                      } @else {
+                        <p>{{ comment.text }}</p>
+                      }
                     </div>
+                    @if (ownedCommentIds().has(comment.id)) {
+                      <div class="comment-actions">
+                        @if (editingCommentId() !== comment.id) {
+                          <button
+                            class="comment-edit"
+                            type="button"
+                            [attr.aria-label]="'Edit comment by ' + comment.name"
+                            [disabled]="deletingCommentId() !== '' || savingCommentId() !== ''"
+                            (click)="startEditingComment(comment)"
+                          >
+                            Edit
+                          </button>
+                        }
+                        <button
+                          class="comment-delete"
+                          type="button"
+                          [attr.aria-label]="'Delete comment by ' + comment.name"
+                          [disabled]="deletingCommentId() !== '' || savingCommentId() !== ''"
+                          (click)="requestCommentDeletion(comment)"
+                        >
+                          {{ deletingCommentId() === comment.id ? 'Deleting...' : 'Delete' }}
+                        </button>
+                      </div>
+                    }
                   </article>
                 }
               } @else {
@@ -994,9 +1055,63 @@
                 </div>
               }
             </div>
+            @if (commentPagination().pages > 1) {
+              <nav class="comment-pagination" aria-label="Comment pages">
+                <button
+                  type="button"
+                  [disabled]="!commentPagination().hasPrevPage || commentsLoading()"
+                  (click)="changeCommentPage(commentPagination().page - 1)"
+                >
+                  Previous
+                </button>
+                <span>Page {{ commentPagination().page }} of {{ commentPagination().pages }}</span>
+                <button
+                  type="button"
+                  [disabled]="!commentPagination().hasNextPage || commentsLoading()"
+                  (click)="changeCommentPage(commentPagination().page + 1)"
+                >
+                  Next
+                </button>
+              </nav>
+            }
           </div>
         </div>
       </section>
+      @if (commentPendingDeletion()) {
+        <div class="comment-confirmation-backdrop" (click)="closeCommentConfirmation($event)">
+          <section
+            class="comment-confirmation"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="comment-confirmation-title"
+            aria-describedby="comment-confirmation-description"
+            (click)="$event.stopPropagation()"
+          >
+            <div class="detail-section-label">COMMENT ACTION</div>
+            <h2 id="comment-confirmation-title">Delete this comment?</h2>
+            <p id="comment-confirmation-description">
+              This will permanently remove your comment. This action cannot be undone.
+            </p>
+            <div class="comment-confirmation-actions">
+              <button
+                class="comment-confirmation-cancel"
+                type="button"
+                autofocus
+                (click)="closeCommentConfirmation()"
+              >
+                Cancel
+              </button>
+              <button
+                class="comment-confirmation-delete"
+                type="button"
+                (click)="confirmCommentDeletion()"
+              >
+                Delete comment
+              </button>
+            </div>
+          </section>
+        </div>
+      }
     </div>
   }
 </div>

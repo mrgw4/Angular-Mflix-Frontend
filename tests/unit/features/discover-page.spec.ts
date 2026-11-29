@@ -64,6 +64,54 @@ function submit(form: HTMLFormElement): void {
   form.requestSubmit();
 }
 
+function flushCommentPage(
+  httpTesting: HttpTestingController,
+  movieId: string,
+  response: object | unknown[],
+  page = 1,
+): void {
+  httpTesting
+    .expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === movieId &&
+        request.params.get('page') === String(page) &&
+        request.params.get('limit') === '20' &&
+        request.params.get('userId') === null,
+    )
+    .flush(response);
+}
+
+function flushOwnedCommentPage(
+  httpTesting: HttpTestingController,
+  movieId: string,
+  commentIds: string[] = [],
+  userId = 'user-1',
+  page = 1,
+  pages = 1,
+): void {
+  httpTesting
+    .expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === movieId &&
+        request.params.get('userId') === userId &&
+        request.params.get('page') === String(page) &&
+        request.params.get('limit') === '100',
+    )
+    .flush({
+      comments: commentIds.map((id) => ({ id, name: 'Morgan', text: 'My comment.' })),
+      pagination: {
+        page,
+        limit: 100,
+        total: commentIds.length,
+        pages,
+        hasNextPage: page < pages,
+        hasPrevPage: page > 1,
+      },
+    });
+}
+
 function signIn(
   fixture: ComponentFixture<DiscoverPage>,
   httpTesting: HttpTestingController,
@@ -91,6 +139,12 @@ function signIn(
     user: { id: 'user-1', name, email },
   });
   fixture.detectChanges();
+  const movieId = fixture.componentInstance['selectedMovie']()?.id;
+  if (movieId) {
+    flushCommentPage(httpTesting, movieId, { comments: [] });
+    flushOwnedCommentPage(httpTesting, movieId);
+    fixture.detectChanges();
+  }
 }
 
 function movieTitles(fixture: ComponentFixture<DiscoverPage>): string[] {
@@ -228,7 +282,7 @@ describe('DiscoverPage', () => {
     viewButton.click();
     fixture.detectChanges();
 
-    httpTesting.expectOne('/api/comments?movieId=movie-123').flush({
+    flushCommentPage(httpTesting, 'movie-123', {
       data: [
         null,
         { _id: 'comment-1', name: 'Alex', text: 'A lovely film.' },
@@ -246,6 +300,7 @@ describe('DiscoverPage', () => {
         },
       ],
     });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('A lovely film.');
     expect(fixture.nativeElement.textContent).toContain('Loved the visuals.');
@@ -280,6 +335,166 @@ describe('DiscoverPage', () => {
     });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('The ending stayed with me.');
+  });
+
+  it('edits and deletes only owned comments with authenticated requests', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [
+        { id: 'owned-comment', name: 'Morgan', text: 'Original thought.' },
+        { id: 'other-comment', name: 'Alex', text: 'Another thought.' },
+      ],
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 2,
+        pages: 1,
+        hasNextPage: false,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-comment']);
+    fixture.detectChanges();
+
+    expect(
+      fixture.nativeElement.querySelector('[aria-label="Edit comment by Morgan"]'),
+    ).toBeTruthy();
+    expect(
+      fixture.nativeElement.querySelector('[aria-label="Edit comment by Alex"]'),
+    ).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('YOU');
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Edit comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    setInputValue(
+      fixture.nativeElement.querySelector(
+        'textarea[aria-label="Edit comment by Morgan"]',
+      ) as HTMLTextAreaElement,
+      'Updated thought.',
+    );
+    fixture.detectChanges();
+    submit(fixture.nativeElement.querySelector('.comment-edit-form') as HTMLFormElement);
+    const update = httpTesting.expectOne('/api/comments/owned-comment');
+    expect(update.request.method).toBe('PUT');
+    expect(update.request.headers.get('Authorization')).toBe('Bearer test-jwt');
+    expect(update.request.body).toEqual({ text: 'Updated thought.' });
+    update.flush({ id: 'owned-comment', name: 'Morgan', text: 'Updated thought.' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Updated thought.');
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeTruthy();
+    (
+      fixture.nativeElement.querySelector('.comment-confirmation-cancel') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    httpTesting.expectNone('/api/comments/owned-comment');
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector('.comment-confirmation-delete') as HTMLButtonElement
+    ).click();
+    const deletion = httpTesting.expectOne('/api/comments/owned-comment');
+    expect(deletion.request.method).toBe('DELETE');
+    expect(deletion.request.headers.get('Authorization')).toBe('Bearer test-jwt');
+    deletion.flush({ message: 'Comment deleted successfully' });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).not.toContain('Updated thought.');
+    expect(fixture.nativeElement.textContent).toContain('Another thought.');
+    expect(fixture.nativeElement.querySelector('.comments-heading')?.textContent).toContain('1');
+  });
+
+  it('keeps comments editable after edit or delete requests fail', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'owned-comment', name: 'Morgan', text: 'Original thought.' }],
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 1,
+        pages: 1,
+        hasNextPage: false,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-comment']);
+    fixture.detectChanges();
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Edit comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    setInputValue(
+      fixture.nativeElement.querySelector(
+        'textarea[aria-label="Edit comment by Morgan"]',
+      ) as HTMLTextAreaElement,
+      'Rejected edit.',
+    );
+    fixture.detectChanges();
+    submit(fixture.nativeElement.querySelector('.comment-edit-form') as HTMLFormElement);
+    httpTesting.expectOne('/api/comments/owned-comment').flush(
+      { error: 'Edit rejected.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Edit rejected.');
+    expect(
+      (fixture.nativeElement.querySelector(
+        'textarea[aria-label="Edit comment by Morgan"]',
+      ) as HTMLTextAreaElement).value,
+    ).toBe('Rejected edit.');
+    (
+      fixture.nativeElement.querySelector('.comment-edit-cancel') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Original thought.');
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector('.comment-confirmation-delete') as HTMLButtonElement
+    ).click();
+    httpTesting.expectOne('/api/comments/owned-comment').flush(
+      { error: 'Delete rejected.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Delete rejected.');
+    expect(fixture.nativeElement.textContent).toContain('Original thought.');
   });
 
   it('registers, logs in, persists the session, and logs out', () => {
@@ -1279,7 +1494,12 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
 
     httpTesting
-      .expectOne('/api/comments?movieId=movie-123')
+      .expectOne(
+        (request) =>
+          request.url === '/api/comments' &&
+          request.params.get('movieId') === 'movie-123' &&
+          request.params.get('limit') === '20',
+      )
       .flush({ error: 'Unavailable' }, { status: 503, statusText: 'Service Unavailable' });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Request failed (503).');
@@ -1298,7 +1518,8 @@ describe('DiscoverPage', () => {
       ) as HTMLButtonElement
     ).click();
     fixture.detectChanges();
-    httpTesting.expectOne('/api/comments?movieId=movie-123').flush({ comments: [] });
+    flushCommentPage(httpTesting, 'movie-123', { comments: [] });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
     fixture.detectChanges();
 
     setInputValue(
@@ -1336,7 +1557,7 @@ describe('DiscoverPage', () => {
       ) as HTMLButtonElement
     ).click();
     fixture.detectChanges();
-    httpTesting.expectOne('/api/comments?movieId=movie-123').flush([]);
+    flushCommentPage(httpTesting, 'movie-123', []);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.comment-login-prompt')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('.comment-form')).toBeNull();
@@ -1553,7 +1774,7 @@ describe('DiscoverPage', () => {
       ) as HTMLButtonElement
     ).click();
     fixture.detectChanges();
-    httpTesting.expectOne('/api/comments?movieId=movie-123').flush([]);
+    flushCommentPage(httpTesting, 'movie-123', []);
     fixture.detectChanges();
     (
       fixture.nativeElement.querySelector(
@@ -1636,13 +1857,13 @@ describe('DiscoverPage', () => {
     expect(fixture.nativeElement.textContent).toContain('No synopsis is available for this film yet.');
     expect(fixture.nativeElement.textContent).toContain('Not listed');
 
-    httpTesting.expectOne('/api/comments?movieId=sparse').flush([]);
+    flushCommentPage(httpTesting, 'sparse', []);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Be the first to leave a thought.');
 
     (fixture.nativeElement.querySelector('.movie-title') as HTMLButtonElement).click();
     fixture.detectChanges();
-    httpTesting.expectOne('/api/comments?movieId=sparse').flush([]);
+    flushCommentPage(httpTesting, 'sparse', []);
     fixture.detectChanges();
 
     (
@@ -1668,7 +1889,10 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Could not load comments.');
 
-    signIn(fixture, httpTesting);
+    fixture.componentInstance['authSession'].set({
+      token: 'test-jwt',
+      user: { id: 'user-1', name: 'Morgan', email: 'morgan@example.com' },
+    } satisfies AuthSession);
     spyOn(http, 'post').and.returnValue(
       throwError(() => 'unexpected comment submission failure'),
     );
