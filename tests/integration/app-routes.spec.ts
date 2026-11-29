@@ -83,7 +83,10 @@ describe('Application routes', () => {
     httpTesting = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => httpTesting.verify());
+  afterEach(() => {
+    httpTesting.verify();
+    window.localStorage.clear();
+  });
 
   async function navigateToDiscover(
     path: string,
@@ -207,27 +210,51 @@ describe('Application routes', () => {
     expect(window.localStorage.getItem('mosaic.watchlist.v1.guest')).toBe('[]');
   });
 
-  it('loads comments and posts one from the routed movie dialog', async () => {
+  it('loads comments and posts one from the routed movie dialog when signed in', async () => {
     await navigateToDiscover('/', [movies[0]], ['Drama', 'Sci-Fi']);
     const root = harness.fixture.nativeElement as HTMLElement;
+
+    clickButton(root, 'button[aria-label="Open login menu"]', 'Open');
+    harness.fixture.detectChanges();
+    const email = root.querySelector<HTMLInputElement>('[autocomplete="email"]');
+    const password = root.querySelector<HTMLInputElement>('[autocomplete="current-password"]');
+    const login = root.querySelector<HTMLFormElement>('.account-form');
+    if (!email || !password || !login) {
+      throw new Error('Could not find the login form');
+    }
+    setInputValue(email, 'jane@example.com');
+    setInputValue(password, 'correct-password');
+    login.requestSubmit();
+    httpTesting.expectOne('/api/users/login').flush({
+      token: 'test-token',
+      user: { id: 'user-1', name: 'Jane Doe', email: 'jane@example.com' },
+    });
+    harness.fixture.detectChanges();
+
     clickButton(root, '.poster-button', 'View Arrival');
 
     httpTesting
       .expectOne(
         (request) =>
-          request.url === '/api/comments' && request.params.get('movieId') === 'arrival',
+          request.url === '/api/comments' &&
+          request.params.get('movieId') === 'arrival' &&
+          request.params.get('userId') === null,
       )
       .flush({ data: [{ _id: 'comment-1', name: 'Alex', text: 'A lovely film.' }] });
+    httpTesting
+      .expectOne(
+        (request) =>
+          request.url === '/api/comments' && request.params.get('userId') === 'user-1',
+      )
+      .flush({ comments: [] });
     harness.fixture.detectChanges();
     expect(root.textContent).toContain('A lovely film.');
 
-    const name = root.querySelector<HTMLInputElement>('[aria-label="Your name"]');
     const comment = root.querySelector<HTMLTextAreaElement>('[aria-label="Your comment"]');
     const form = root.querySelector<HTMLFormElement>('.comment-form');
-    if (!name || !comment || !form) {
+    if (!comment || !form) {
       throw new Error('Could not find the movie comment form');
     }
-    setInputValue(name, 'Morgan');
     setInputValue(comment, 'The ending stayed with me.');
     form.requestSubmit();
     harness.fixture.detectChanges();
@@ -235,9 +262,9 @@ describe('Application routes', () => {
     const post = httpTesting.expectOne(
       (request) => request.url === '/api/comments' && request.method === 'POST',
     );
+    expect(post.request.headers.get('Authorization')).toBe('Bearer test-token');
     expect(post.request.body).toEqual({
       movie_id: 'arrival',
-      name: 'Morgan',
       text: 'The ending stayed with me.',
     });
     post.flush({

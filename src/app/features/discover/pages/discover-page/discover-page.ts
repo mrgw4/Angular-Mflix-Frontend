@@ -10,11 +10,18 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EMPTY, expand, forkJoin, map, of, reduce, type Observable, type Subscription } from 'rxjs';
-import { AuthApi, type AuthSession } from '../../../../core/auth-api';
+import {
+  AuthApi,
+  sessionExpiredEventName,
+  sessionExpiredMessage,
+  SessionExpiredError,
+  type AuthSession,
+} from '../../../../core/auth-api';
 
 interface Movie {
   id: string;
   title: string;
+  commentCount: number | null;
   year: number;
   genres: string[];
   rating: number;
@@ -217,6 +224,7 @@ function normalizeMovie(value: unknown, index: number): Movie {
   return {
     id: asString(movie['_id'] ?? movie['id'], `movie-${index}`),
     title: asString(movie['title'], 'Untitled film'),
+    commentCount: asOptionalNumber(movie['num_mflix_comments']),
     year: Number(movie['year']) || 0,
     genres: asStringArray(movie['genres'] ?? movie['genre']),
     rating: Number(imdb['rating'] ?? movie['rating'] ?? movie['vote_average']) || 0,
@@ -609,6 +617,7 @@ export class DiscoverPage {
   protected readonly authPassword = signal('');
   protected readonly confirmPassword = signal('');
   protected readonly authError = signal('');
+  protected readonly sessionExpiredNotice = signal('');
   protected readonly authSuccessMessage = signal('');
   protected readonly authLoading = signal(false);
   protected readonly savedCount = computed(() => this.savedMovieIds().length);
@@ -618,6 +627,11 @@ export class DiscoverPage {
   });
 
   constructor() {
+    const handleSessionExpired = () => this.handleSessionExpired();
+    window.addEventListener(sessionExpiredEventName, handleSessionExpired);
+    this.destroyRef.onDestroy(() =>
+      window.removeEventListener(sessionExpiredEventName, handleSessionExpired),
+    );
     this.destroyRef.onDestroy(() => {
       if (this.searchTimeout !== undefined) {
         window.clearTimeout(this.searchTimeout);
@@ -1173,6 +1187,13 @@ export class DiscoverPage {
           if (this.selectedMovie()?.id === movie.id) {
             const total = this.commentPagination().total + 1;
             const pages = Math.ceil(total / commentsPerPage);
+            this.movies.update((current) =>
+              current.map((item) =>
+                item.id === movie.id
+                  ? { ...item, commentCount: (item.commentCount ?? total - 1) + 1 }
+                  : item,
+              ),
+            );
             this.commentPagination.update((current) => ({
               ...current,
               page: 1,
@@ -1193,9 +1214,11 @@ export class DiscoverPage {
         error: (error: unknown) => {
           if (this.selectedMovie()?.id === movie.id) {
             this.commentError.set(
-              error instanceof HttpErrorResponse
-                ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
-                : 'Could not post your comment.',
+              error instanceof SessionExpiredError
+                ? sessionExpiredMessage
+                : error instanceof HttpErrorResponse
+                  ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
+                  : 'Could not post your comment.',
             );
             this.commentLoading.set(false);
           }
@@ -1273,9 +1296,11 @@ export class DiscoverPage {
         error: (error: unknown) => {
           if (this.selectedMovie()?.id === movie.id) {
             this.commentError.set(
-              error instanceof HttpErrorResponse
-                ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
-                : 'Could not edit your comment.',
+              error instanceof SessionExpiredError
+                ? sessionExpiredMessage
+                : error instanceof HttpErrorResponse
+                  ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
+                  : 'Could not edit your comment.',
             );
           }
           if (this.savingCommentId() === commentId) {
@@ -1339,6 +1364,19 @@ export class DiscoverPage {
           }
           const total = Math.max(0, this.commentPagination().total - 1);
           const pages = Math.ceil(total / commentsPerPage);
+          this.movies.update((current) =>
+            current.map((item) =>
+              item.id === movie.id
+                ? {
+                    ...item,
+                    commentCount: Math.max(
+                      0,
+                      (item.commentCount ?? this.commentPagination().total) - 1,
+                    ),
+                  }
+                : item,
+            ),
+          );
           this.ownedCommentIds.update((current) => {
             const next = new Set(current);
             next.delete(commentId);
@@ -1362,9 +1400,11 @@ export class DiscoverPage {
         error: (error: unknown) => {
           if (this.selectedMovie()?.id === movie.id) {
             this.commentError.set(
-              error instanceof HttpErrorResponse
-                ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
-                : 'Could not delete your comment.',
+              error instanceof SessionExpiredError
+                ? sessionExpiredMessage
+                : error instanceof HttpErrorResponse
+                  ? asString(asRecord(error.error)['error'], `Request failed (${error.status}).`)
+                  : 'Could not delete your comment.',
             );
           }
           if (this.deletingCommentId() === commentId) {
@@ -1407,6 +1447,7 @@ export class DiscoverPage {
     }
     this.closeMovie();
     this.accountMenuOpen.set(false);
+    this.sessionExpiredNotice.set('');
   }
 
   protected closeOnBackdrop(event: MouseEvent): void {
@@ -1445,7 +1486,12 @@ export class DiscoverPage {
   }
 
   protected toggleAccountMenu(): void {
-    this.accountMenuOpen.update((open) => !open);
+    if (this.sessionExpiredNotice()) {
+      this.sessionExpiredNotice.set('');
+      this.accountMenuOpen.set(false);
+    } else {
+      this.accountMenuOpen.update((open) => !open);
+    }
     this.authError.set('');
   }
 
@@ -1455,6 +1501,7 @@ export class DiscoverPage {
       !this.elementRef.nativeElement.querySelector('.account-menu')?.contains(event.target)
     ) {
       this.accountMenuOpen.set(false);
+      this.sessionExpiredNotice.set('');
     }
   }
 
@@ -1479,6 +1526,7 @@ export class DiscoverPage {
   }
 
   protected switchAuthView(view: 'login' | 'register'): void {
+    this.sessionExpiredNotice.set('');
     this.authView.set(view);
     this.authError.set('');
     this.authSuccessMessage.set('');
@@ -1499,6 +1547,7 @@ export class DiscoverPage {
         next: (session) => {
           this.savedMovieIds.set(readSavedMovieIds(session.user.id));
           this.authSession.set(session);
+          this.sessionExpiredNotice.set('');
           const movie = this.selectedMovie();
           if (movie) {
             this.loadComments(movie, this.commentPage());
@@ -1602,5 +1651,26 @@ export class DiscoverPage {
     }
     this.authError.set(message);
     this.authLoading.set(false);
+  }
+
+  private handleSessionExpired(): void {
+    this.closeMovie();
+    this.authSession.set(null);
+    this.savedMovieIds.set(readSavedMovieIds(null));
+    this.ownedCommentIds.set(new Set());
+    this.authView.set('login');
+    this.authPassword.set('');
+    this.confirmPassword.set('');
+    this.authSuccessMessage.set('');
+
+    try {
+      window.localStorage.removeItem(authStorageKey);
+      this.sessionExpiredNotice.set(sessionExpiredMessage);
+    } catch {
+      this.sessionExpiredNotice.set(
+        `${sessionExpiredMessage} This browser could not clear the saved session.`,
+      );
+    }
+    this.accountMenuOpen.set(true);
   }
 }

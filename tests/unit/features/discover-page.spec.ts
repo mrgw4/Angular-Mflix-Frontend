@@ -1,15 +1,17 @@
-import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { DiscoverPage } from '../../../src/app/features/discover/pages/discover-page/discover-page';
 import { AuthApi, type AuthSession } from '../../../src/app/core/auth-api';
+import { sessionExpiredInterceptor } from '../../../src/app/core/session-expired.interceptor';
 
 const movieResponse = {
   data: [
     {
       _id: 'movie-123',
       title: 'The Quiet Between',
+      num_mflix_comments: 3,
       year: 2025,
       genres: ['Drama', 'Mystery'],
       imdb: { rating: 8.7 },
@@ -209,7 +211,10 @@ describe('DiscoverPage', () => {
     window.localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [DiscoverPage],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideHttpClient(withInterceptors([sessionExpiredInterceptor])),
+        provideHttpClientTesting(),
+      ],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -238,6 +243,23 @@ describe('DiscoverPage', () => {
         '[role="img"][aria-label="Moonlight poster unavailable"]',
       ),
     ).toBeTruthy();
+  });
+
+  it('shows comment counts on movie posters and a fallback when a count is missing', () => {
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="3 comments for The Quiet Between"]',
+      )?.textContent,
+    ).toContain('3');
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="Comment count unavailable for Moonlight"]',
+      )?.textContent,
+    ).toContain('—');
+    const tomatoesScore = fixture.nativeElement.querySelector('.tomatoes-score') as HTMLElement;
+    expect(tomatoesScore.textContent?.trim()).toBe('RT 91%');
+    expect(getComputedStyle(tomatoesScore).color).toBe('rgb(185, 74, 54)');
+    expect(getComputedStyle(tomatoesScore).flexShrink).toBe('0');
   });
 
   it('uses poster images in featured and detail backgrounds when available', () => {
@@ -335,6 +357,11 @@ describe('DiscoverPage', () => {
     });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('The ending stayed with me.');
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="4 comments for The Quiet Between"]',
+      ),
+    ).toBeTruthy();
   });
 
   it('edits and deletes only owned comments with authenticated requests', () => {
@@ -424,6 +451,11 @@ describe('DiscoverPage', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Updated thought.');
     expect(fixture.nativeElement.textContent).toContain('Another thought.');
     expect(fixture.nativeElement.querySelector('.comments-heading')?.textContent).toContain('1');
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="2 comments for The Quiet Between"]',
+      ),
+    ).toBeTruthy();
   });
 
   it('keeps comments editable after edit or delete requests fail', () => {
@@ -495,6 +527,55 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Delete rejected.');
     expect(fixture.nativeElement.textContent).toContain('Original thought.');
+  });
+
+  it('closes film details before opening login when a token expires', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'owned-comment', name: 'Morgan', text: 'Original thought.' }],
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 1,
+        pages: 1,
+        hasNextPage: false,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-comment']);
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Edit comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    submit(fixture.nativeElement.querySelector('.comment-edit-form') as HTMLFormElement);
+    httpTesting.expectOne('/api/comments/owned-comment').flush(
+      { error: 'Token expired' },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['authSession']()).toBeNull();
+    expect(window.localStorage.getItem('mosaic.auth.v1')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.account-dropdown')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Your session has expired or is no longer valid. Please sign in again.',
+    );
+    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('textarea[aria-label="Edit comment by Morgan"]'),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.account-dropdown [autocomplete="email"]'),
+    ).toBeTruthy();
   });
 
   it('registers, logs in, persists the session, and logs out', () => {
