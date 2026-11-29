@@ -13,6 +13,17 @@ export interface AuthSession {
   user: AuthUser;
 }
 
+export const sessionExpiredEventName = 'mosaic:session-expired';
+export const sessionExpiredMessage =
+  'Your session has expired or is no longer valid. Please sign in again.';
+
+export class SessionExpiredError extends Error {
+  constructor() {
+    super(sessionExpiredMessage);
+    this.name = 'SessionExpiredError';
+  }
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }

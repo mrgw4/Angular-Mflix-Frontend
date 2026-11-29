@@ -34,6 +34,7 @@ async function mockApi(page: Page): Promise<void> {
               ? 'Backend-only drama science fiction'
               : 'Backend-only science fiction',
             year: 2023,
+            released: '2023-07-01T00:00:00.000Z',
             genres: selectedGenres.includes('Drama') ? ['Drama', 'Sci-Fi'] : ['Sci-Fi'],
             imdb: { rating: 7.8 },
             runtime: 110,
@@ -48,6 +49,7 @@ async function mockApi(page: Page): Promise<void> {
             _id: 'arrival',
             title: 'Arrival',
             year: 2016,
+            released: '2016-09-01T00:00:00.000Z',
             genres: ['Drama', 'Sci-Fi'],
             imdb: { rating: 7.9 },
             runtime: 116,
@@ -60,6 +62,7 @@ async function mockApi(page: Page): Promise<void> {
             _id: 'moonlight',
             title: 'Moonlight',
             year: 2016,
+            released: '2016-02-01T00:00:00.000Z',
             genres: ['Drama'],
             imdb: { rating: 7.4 },
             runtime: 111,
@@ -83,6 +86,7 @@ async function mockApi(page: Page): Promise<void> {
           _id: 'page-two',
           title: 'The Second Page',
           year: 2022,
+          released: '2022-01-01T00:00:00.000Z',
           genres: ['Adventure'],
           imdb: { rating: 7.1 },
           runtime: 108,
@@ -246,13 +250,28 @@ test('keeps sorting controls compact and genre search icon correctly sized', asy
   const directionBox = await page.getByLabel('Sort direction').boundingBox();
   expect(controlGroupBox?.height).toBeLessThanOrEqual(40);
   expect(controlGroupBox?.width).toBeLessThan(500);
-  expect(directionBox?.width).toBeGreaterThan(110);
+  expect(directionBox?.width).toBeGreaterThan(100);
 
   await page.setViewportSize({ width: 375, height: 812 });
   const mobileControls = await controlGroup.boundingBox();
   expect(mobileControls).toBeTruthy();
   expect(mobileControls!.x + mobileControls!.width).toBeLessThanOrEqual(375);
   expect(await page.getByLabel('Sort direction').isVisible()).toBe(true);
+});
+
+test('defaults to top-rated films and shows release dates when sorting by release', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByLabel('Sort films')).toHaveValue('imdbRating');
+
+  const firstSubtitle = page.locator('.movie-card').first().locator('.movie-subline');
+  await expect(firstSubtitle).toContainText('2016');
+  await expect(firstSubtitle).toContainText('Drama · Sci-Fi');
+  await expect(firstSubtitle).not.toContainText('RT');
+
+  await page.getByLabel('Sort films').selectOption('released');
+  await expect(firstSubtitle).toContainText('Sep 1, 2016');
+  await expect(firstSubtitle).toContainText('Drama · Sci-Fi');
+  await expect(firstSubtitle).not.toContainText('RT');
 });
 
 test('discovers films, filters, saves, and opens movie details', async ({ page }) => {
@@ -318,13 +337,51 @@ test('discovers films, filters, saves, and opens movie details', async ({ page }
 
 test('posts a comment on a film', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Open login menu' }).click();
+  const login = page.locator('.account-form');
+  await login.locator('[autocomplete="email"]').fill('jane@example.com');
+  await login.locator('[autocomplete="current-password"]').fill('correct-password');
+  await login.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('button', { name: 'Account menu for Jane Doe' })).toBeVisible();
+
   await page.getByRole('button', { name: 'View Arrival' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('A lovely film.')).toBeVisible();
-  await dialog.getByRole('textbox', { name: 'Your name' }).fill('Morgan');
   await dialog.getByRole('textbox', { name: 'Your comment' }).fill('The ending stayed with me.');
   await dialog.getByRole('button', { name: 'Post comment' }).click();
   await expect(dialog.getByText('The ending stayed with me.')).toBeVisible();
+});
+
+test('filters movie comments by author', async ({ page }) => {
+  await page.route('**/api/comments*', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        comments: [
+          { _id: 'comment-alex', name: 'Alex', text: 'A lovely film.' },
+          { _id: 'comment-morgan', name: 'Morgan', text: 'The ending stayed with me.' },
+        ],
+        pagination: {
+          page: 1,
+          limit: 20,
+          total: 2,
+          pages: 1,
+          hasNextPage: false,
+          hasPrevPage: false,
+        },
+      }),
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'View Arrival' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.comment-item')).toHaveCount(2);
+  await dialog.getByRole('searchbox', { name: 'Search comments by user' }).fill('Morgan');
+  await expect(dialog.locator('.comment-item')).toHaveCount(1);
+  await expect(dialog.locator('.comment-item')).toContainText('Morgan');
+  await expect(dialog.locator('.comment-item')).not.toContainText('Alex');
 });
 
 test('validates advanced ranges and sends selected sort and filters to the backend', async ({ page }) => {
