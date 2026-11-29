@@ -1037,12 +1037,6 @@ a {
   text-overflow: ellipsis;
 }
 
-.tomatoes-score {
-  flex: 0 0 auto;
-  color: #b94a36;
-  font-weight: 600;
-}
-
 .empty-state {
   min-height: 180px;
   display: flex;
@@ -1245,6 +1239,33 @@ a {
   display: grid;
   gap: 8px;
   margin-top: 13px;
+}
+
+.comment-author-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 13px;
+  padding: 8px 9px;
+  color: #78837b;
+  background: #f8f9f6;
+  border: 1px solid #e5e9e3;
+  border-radius: 3px;
+  font-size: 10px;
+}
+
+.comment-author-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 2px;
+  color: #18211e;
+  background: transparent;
+  border: 0;
+  font: inherit;
+}
+
+.comment-author-search input::placeholder {
+  color: #a0a8a1;
 }
 
 .comment-form textarea {

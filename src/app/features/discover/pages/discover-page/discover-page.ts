@@ -120,6 +120,8 @@ interface AdvancedSearchFilters {
   order?: 'asc' | 'desc';
 }
 
+type MovieSort = NonNullable<AdvancedSearchFilters['sort']>;
+
 const allFilmsGenre = 'All films';
 const moviesPerPage = 30;
 const commentsPerPage = 20;
@@ -145,7 +147,7 @@ const emptyAdvancedSearch: AdvancedSearchDraft = {
   tomatoesRatingMax: '',
 };
 const movieSortOptions = [
-  { value: 'year', label: 'Newest year' },
+  { value: 'year', label: 'Year of release' },
   { value: 'imdbRating', label: 'Top rated' },
   { value: 'title', label: 'Title' },
   { value: 'runtime', label: 'Runtime' },
@@ -154,6 +156,16 @@ const movieSortOptions = [
   { value: 'tomatoesMeter', label: 'Rotten Tomatoes audience score' },
   { value: 'tomatoesRating', label: 'Rotten Tomatoes audience rating' },
 ] as const;
+const movieSortOrderLabels: Record<MovieSort, { asc: string; desc: string }> = {
+  title: { asc: 'A-Z', desc: 'Z-A' },
+  year: { asc: 'Oldest year first', desc: 'Newest year first' },
+  released: { asc: 'Oldest release first', desc: 'Newest release first' },
+  runtime: { asc: 'Shortest first', desc: 'Longest first' },
+  imdbRating: { asc: 'Lowest rated first', desc: 'Highest rated first' },
+  metacritic: { asc: 'Lowest score first', desc: 'Highest score first' },
+  tomatoesMeter: { asc: 'Lowest score first', desc: 'Highest score first' },
+  tomatoesRating: { asc: 'Lowest rating first', desc: 'Highest rating first' },
+};
 const emptyPagination: MoviePagination = {
   page: 1,
   limit: moviesPerPage,
@@ -503,8 +515,10 @@ function getMovieSortValue(
       return movie.runtime;
     case 'metacritic':
       return movie.metacritic;
-    case 'released':
-      return Date.parse(movie.released) || movie.year;
+    case 'released': {
+      const releaseDate = Date.parse(movie.released);
+      return Number.isFinite(releaseDate) ? releaseDate : null;
+    }
     case 'imdbRating':
       return movie.rating;
     case 'tomatoesMeter':
@@ -559,10 +573,12 @@ export class DiscoverPage {
     readSavedMovieIds(this.authSession()?.user.id ?? null),
   );
   private readonly watchlistMovieCache = new Map<string, Movie>();
+  private readonly commentsSearchCache = new Map<string, MovieComment[]>();
   private readonly failedPosterUrls = signal(new Set<string>());
   private commentsRequest?: Subscription;
   private moviesRequest?: Subscription;
   private searchTimeout?: number;
+  private commentAuthorSearchTimeout?: number;
 
   protected readonly genres = signal<string[]>([]);
   protected readonly movieSortOptions = movieSortOptions;
@@ -580,7 +596,7 @@ export class DiscoverPage {
   protected readonly genreSearch = signal('');
   protected readonly genresError = signal('');
   protected readonly activeGenres = signal<string[]>([]);
-  protected readonly sortByRating = signal(false);
+  protected readonly sortByRating = signal(true);
   protected readonly advancedSearchOpen = signal(false);
   protected readonly advancedSearchDraft = signal(emptyAdvancedSearch);
   protected readonly advancedFilters = signal<AdvancedSearchFilters>({});
@@ -594,11 +610,16 @@ export class DiscoverPage {
   protected readonly selectedSortOrder = computed(
     () => this.advancedFilters().order ?? 'desc',
   );
+  protected readonly selectedSortOrderLabels = computed(
+    () => movieSortOrderLabels[this.selectedSort()],
+  );
   protected readonly showWatchlist = signal(false);
   protected readonly selectedMovie = signal<Movie | null>(null);
   protected readonly comments = signal<MovieComment[]>([]);
   protected readonly commentPagination = signal(emptyCommentPagination);
   protected readonly commentPage = signal(1);
+  protected readonly commentAuthorSearch = signal('');
+  protected readonly activeCommentAuthorFilter = signal('');
   protected readonly ownedCommentIds = signal(new Set<string>());
   protected readonly commentsLoading = signal(false);
   protected readonly commentLoading = signal(false);
@@ -636,6 +657,7 @@ export class DiscoverPage {
       if (this.searchTimeout !== undefined) {
         window.clearTimeout(this.searchTimeout);
       }
+      this.clearCommentAuthorSearchTimeout();
     });
     effect(() => {
       try {
@@ -1038,12 +1060,16 @@ export class DiscoverPage {
   }
 
   protected openMovie(movie: Movie): void {
+    this.clearCommentAuthorSearchTimeout();
+    this.commentsSearchCache.delete(movie.id);
     this.selectedMovie.set(movie);
     this.commentError.set('');
     this.commentLoading.set(false);
     this.deletingCommentId.set('');
     this.savingCommentId.set('');
     this.commentPage.set(1);
+    this.commentAuthorSearch.set('');
+    this.activeCommentAuthorFilter.set('');
     this.commentPagination.set(emptyCommentPagination);
     this.editingCommentId.set('');
     this.editingCommentText.set('');
@@ -1082,7 +1108,85 @@ export class DiscoverPage {
     );
   }
 
-  private loadComments(movie: Movie, page: number): void {
+  private loadAllComments(movieId: string): Observable<MovieComment[]> {
+    const requestPage = (page: number) =>
+      this.http.get<unknown>('/api/comments', {
+        params: {
+          movieId,
+          page: String(page),
+          limit: String(ownedCommentsPerPage),
+        },
+      });
+
+    return requestPage(1).pipe(
+      expand((payload) => {
+        const pagination = asRecord(asRecord(payload)['pagination']);
+        if (pagination['hasNextPage'] !== true) {
+          return EMPTY;
+        }
+        if (typeof pagination['page'] !== 'number' || !Number.isInteger(pagination['page'])) {
+          throw new Error('The server returned invalid comment pagination data.');
+        }
+        return requestPage(pagination['page'] + 1);
+      }),
+      reduce(
+        (allComments, payload) => [
+          ...allComments,
+          ...unwrapComments(payload).map(normalizeComment),
+        ],
+        [] as MovieComment[],
+      ),
+    );
+  }
+
+  private loadCommentSearchPage(
+    movieId: string,
+    authorFilter: string,
+    page: number,
+  ): Observable<{ comments: MovieComment[]; pagination: MoviePagination }> {
+    const cachedComments = this.commentsSearchCache.get(movieId);
+    const allComments$ = cachedComments
+      ? of(cachedComments)
+      : this.loadAllComments(movieId).pipe(
+        map((comments) => {
+          this.commentsSearchCache.set(movieId, comments);
+          return comments;
+        }),
+      );
+
+    return allComments$.pipe(
+      map((allComments) => {
+        const searchTerm = authorFilter.toLocaleLowerCase();
+        const filteredComments = allComments.filter((comment) =>
+          comment.name.toLocaleLowerCase().includes(searchTerm),
+        );
+        const total = filteredComments.length;
+        const pages = Math.ceil(total / commentsPerPage);
+        const currentPage = Math.min(page, Math.max(pages, 1));
+
+        return {
+          comments: filteredComments.slice(
+            (currentPage - 1) * commentsPerPage,
+            currentPage * commentsPerPage,
+          ),
+          pagination: {
+            page: currentPage,
+            limit: commentsPerPage,
+            total,
+            pages,
+            hasNextPage: currentPage < pages,
+            hasPrevPage: currentPage > 1,
+          },
+        };
+      }),
+    );
+  }
+
+  private loadComments(
+    movie: Movie,
+    page: number,
+    authorFilter = this.activeCommentAuthorFilter(),
+  ): void {
     this.commentsRequest?.unsubscribe();
     this.commentPage.set(page);
     this.comments.set([]);
@@ -1090,35 +1194,36 @@ export class DiscoverPage {
     this.commentLoadError.set('');
     this.commentsLoading.set(true);
     const session = this.authSession();
-    this.commentsRequest = forkJoin({
-      payload: this.http.get<unknown>('/api/comments', {
+    const comments$ = authorFilter
+      ? this.loadCommentSearchPage(movie.id, authorFilter, page)
+      : this.http.get<unknown>('/api/comments', {
         params: {
           movieId: movie.id,
           page: String(page),
           limit: String(commentsPerPage),
         },
-      }),
+      }).pipe(
+        map((payload) => {
+          const comments = unwrapComments(payload).map(normalizeComment);
+          return {
+            comments,
+            pagination: normalizeCommentPagination(payload, comments, page),
+          };
+        }),
+      );
+    this.commentsRequest = forkJoin({
+      result: comments$,
       ownedIds: session
         ? this.loadOwnedCommentIds(movie.id, session.user.id)
         : of(new Set<string>()),
     })
-      .pipe(
-        map(({ payload, ownedIds }) => {
-          const comments = unwrapComments(payload).map(normalizeComment);
-          return {
-            comments,
-            ownedIds,
-            pagination: normalizeCommentPagination(payload, comments, page),
-          };
-        }),
-        takeUntilDestroyed(this.destroyRef),
-      )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ comments, ownedIds, pagination }) => {
+        next: ({ result, ownedIds }) => {
           if (this.selectedMovie()?.id === movie.id) {
-            this.comments.set(comments);
+            this.comments.set(result.comments);
             this.ownedCommentIds.set(ownedIds);
-            this.commentPagination.set(pagination);
+            this.commentPagination.set(result.pagination);
           }
         },
         error: (error: unknown) => {
@@ -1185,6 +1290,7 @@ export class DiscoverPage {
       .subscribe({
         next: (comment) => {
           if (this.selectedMovie()?.id === movie.id) {
+            this.commentsSearchCache.delete(movie.id);
             const total = this.commentPagination().total + 1;
             const pages = Math.ceil(total / commentsPerPage);
             this.movies.update((current) =>
@@ -1194,6 +1300,17 @@ export class DiscoverPage {
                   : item,
               ),
             );
+            const authorFilter = this.activeCommentAuthorFilter().toLocaleLowerCase();
+            if (
+              authorFilter &&
+              !comment.name.toLocaleLowerCase().includes(authorFilter)
+            ) {
+              this.commentAuthorSearch.set('');
+              this.activeCommentAuthorFilter.set('');
+              this.commentText.set('');
+              this.loadComments(movie, 1, '');
+              return;
+            }
             this.commentPagination.update((current) => ({
               ...current,
               page: 1,
@@ -1285,6 +1402,7 @@ export class DiscoverPage {
       .subscribe({
         next: (updated) => {
           if (this.selectedMovie()?.id === movie.id) {
+            this.commentsSearchCache.delete(movie.id);
             this.comments.update((current) =>
               current.map((comment) =>
                 comment.id === commentId ? { ...comment, ...updated, id: comment.id } : comment,
@@ -1362,6 +1480,7 @@ export class DiscoverPage {
           if (this.selectedMovie()?.id !== movie.id) {
             return;
           }
+          this.commentsSearchCache.delete(movie.id);
           const total = Math.max(0, this.commentPagination().total - 1);
           const pages = Math.ceil(total / commentsPerPage);
           this.movies.update((current) =>
@@ -1425,6 +1544,33 @@ export class DiscoverPage {
     }
   }
 
+  protected onCommentAuthorSearchInput(event: Event): void {
+    if (!(event.target instanceof HTMLInputElement)) {
+      return;
+    }
+    this.commentAuthorSearch.set(event.target.value);
+    this.clearCommentAuthorSearchTimeout();
+    this.commentAuthorSearchTimeout = window.setTimeout(() => {
+      this.commentAuthorSearchTimeout = undefined;
+      const authorFilter = this.commentAuthorSearch().trim();
+      this.activeCommentAuthorFilter.set(authorFilter);
+      this.commentPage.set(1);
+      this.commentPendingDeletion.set(null);
+      this.cancelEditingComment();
+      const movie = this.selectedMovie();
+      if (movie) {
+        this.loadComments(movie, 1, authorFilter);
+      }
+    }, 300);
+  }
+
+  private clearCommentAuthorSearchTimeout(): void {
+    if (this.commentAuthorSearchTimeout !== undefined) {
+      window.clearTimeout(this.commentAuthorSearchTimeout);
+      this.commentAuthorSearchTimeout = undefined;
+    }
+  }
+
   protected commentDate(date: string): string {
     if (!date) {
       return 'Just now';
@@ -1433,7 +1579,21 @@ export class DiscoverPage {
     return Number.isNaN(timestamp.getTime()) ? 'Just now' : timestamp.toLocaleDateString();
   }
 
+  protected formatReleaseDate(released: string): string {
+    const date = new Date(released);
+    if (!released || Number.isNaN(date.getTime())) {
+      return '';
+    }
+    return date.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+  }
+
   protected closeMovie(): void {
+    this.clearCommentAuthorSearchTimeout();
     this.commentsRequest?.unsubscribe();
     this.commentPendingDeletion.set(null);
     this.cancelEditingComment();

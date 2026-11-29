@@ -384,7 +384,12 @@
                   (change)="updateMovieSort($event)"
                 >
                   @for (option of movieSortOptions; track option.value) {
-                    <option [value]="option.value">{{ option.label }}</option>
+                    <option
+                      [value]="option.value"
+                      [selected]="option.value === selectedSort()"
+                    >
+                      {{ option.label }}
+                    </option>
                   }
                 </select>
               </label>
@@ -395,8 +400,8 @@
                   [value]="selectedSortOrder()"
                   (change)="updateSortOrder($event)"
                 >
-                  <option value="desc">Highest / newest first</option>
-                  <option value="asc">Lowest / oldest first</option>
+                  <option value="desc">{{ selectedSortOrderLabels().desc }}</option>
+                  <option value="asc">{{ selectedSortOrderLabels().asc }}</option>
                 </select>
               </label>
             </div>
@@ -761,22 +766,15 @@
                     </button>
                   </div>
                   <div class="movie-subline">
-                    <span>{{ movie.year || '—' }}</span
+                    <span>{{
+                      selectedSort() === 'released'
+                        ? formatReleaseDate(movie.released) || '—'
+                        : movie.year || '—'
+                    }}</span
                     ><i></i
                     ><span class="movie-genres">{{
                       movie.genres.slice(0, 2).join(' · ')
                     }}</span>
-                    @if (movie.tomatoes.viewerMeter !== null) {
-                      <i></i>
-                      <span
-                        class="tomatoes-score"
-                        [attr.aria-label]="
-                          'Rotten Tomatoes audience score ' + movie.tomatoes.viewerMeter + '%'
-                        "
-                      >
-                        RT {{ movie.tomatoes.viewerMeter }}%
-                      </span>
-                    }
                   </div>
                 </div>
               </article>
@@ -988,6 +986,17 @@
                 Log in from the account menu to post and manage your comments.
               </p>
             }
+            <label class="comment-author-search">
+              <span>Search comments by user</span>
+              <input
+                type="search"
+                aria-label="Search comments by user"
+                maxlength="50"
+                placeholder="Name"
+                [value]="commentAuthorSearch()"
+                (input)="onCommentAuthorSearchInput($event)"
+              />
+            </label>
             <div class="comment-list" aria-label="Movie comments" aria-live="polite">
               @if (commentsLoading()) {
                 <div class="no-comments" role="status">Loading comments...</div>
@@ -1070,10 +1079,14 @@
                 }
               } @else {
                 <div class="no-comments">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 20.2 4.8 13A4.5 4.5 0 0 1 11.2 6.7L12 7.5l.8-.8a4.5 4.5 0 0 1 6.4 6.3L12 20.2Z" />
-                  </svg>
-                  Be the first to leave a thought.
+                  @if (activeCommentAuthorFilter()) {
+                    No comments by {{ activeCommentAuthorFilter() }} found.
+                  } @else {
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 20.2 4.8 13A4.5 4.5 0 0 1 11.2 6.7L12 7.5l.8-.8a4.5 4.5 0 0 1 6.4 6.3L12 20.2Z" />
+                    </svg>
+                    Be the first to leave a thought.
+                  }
                 </div>
               }
             </div>

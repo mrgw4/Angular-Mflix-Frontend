@@ -13,6 +13,7 @@ const movieResponse = {
       title: 'The Quiet Between',
       num_mflix_comments: 3,
       year: 2025,
+      released: '2025-01-01T00:00:00.000Z',
       genres: ['Drama', 'Mystery'],
       imdb: { rating: 8.7 },
       tomatoes: {
@@ -167,7 +168,7 @@ function flushMoviesRequest(
   genres: string[] = [],
   page = 1,
   search: string | null = null,
-  sort = 'year',
+  sort = 'imdbRating',
   order = 'desc',
   queryParams: Record<string, string> = {},
 ): void {
@@ -245,7 +246,7 @@ describe('DiscoverPage', () => {
     ).toBeTruthy();
   });
 
-  it('shows comment counts on movie posters and a fallback when a count is missing', () => {
+  it('shows comment counts and only year and genres beneath movie titles', () => {
     expect(
       fixture.nativeElement.querySelector(
         '[aria-label="3 comments for The Quiet Between"]',
@@ -256,10 +257,33 @@ describe('DiscoverPage', () => {
         '[aria-label="Comment count unavailable for Moonlight"]',
       )?.textContent,
     ).toContain('—');
-    const tomatoesScore = fixture.nativeElement.querySelector('.tomatoes-score') as HTMLElement;
-    expect(tomatoesScore.textContent?.trim()).toBe('RT 91%');
-    expect(getComputedStyle(tomatoesScore).color).toBe('rgb(185, 74, 54)');
-    expect(getComputedStyle(tomatoesScore).flexShrink).toBe('0');
+    const movieSubline = fixture.nativeElement.querySelector('.movie-subline') as HTMLElement;
+    expect(movieSubline.textContent).toContain('2025');
+    expect(movieSubline.textContent).toContain('Drama · Mystery');
+    expect(movieSubline.textContent).not.toContain('RT');
+    expect(movieSubline.textContent).not.toContain('Mara Ellison');
+  });
+
+  it('defaults to top-rated movies and switches card year to release date when sorted by release', () => {
+    const sortFilms = fixture.nativeElement.querySelector(
+      '[aria-label="Sort films"]',
+    ) as HTMLSelectElement;
+    const sortDirection = fixture.nativeElement.querySelector(
+      '[aria-label="Sort direction"]',
+    ) as HTMLSelectElement;
+    expect(sortFilms.value).toBe('imdbRating');
+    expect(sortDirection.value).toBe('desc');
+
+    sortFilms.value = 'released';
+    sortFilms.dispatchEvent(new Event('change', { bubbles: true }));
+    fixture.detectChanges();
+    flushMoviesRequest(httpTesting, movieResponse, [], 1, null, 'released');
+    fixture.detectChanges();
+
+    const movieSubline = fixture.nativeElement.querySelector('.movie-subline') as HTMLElement;
+    expect(movieSubline.querySelector('span')?.textContent?.trim()).toBe('Jan 1, 2025');
+    expect(movieSubline.textContent).toContain('Drama · Mystery');
+    expect(movieSubline.textContent).not.toContain('RT');
   });
 
   it('uses poster images in featured and detail backgrounds when available', () => {
@@ -286,14 +310,123 @@ describe('DiscoverPage', () => {
     ).flush({ comments: [] });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('.tomatoes-score')?.textContent?.trim()).toBe(
-      'RT 91%',
+    expect(fixture.nativeElement.querySelector('.movie-subline')?.textContent).not.toContain(
+      'RT',
     );
     const detailText = fixture.nativeElement.querySelector('.film-facts')?.textContent ?? '';
     expect(detailText).toContain('91%');
     expect(detailText).toContain('4.4/5 · 25,000 ratings');
     expect(detailText).toContain('88% · 120 reviews');
     expect(detailText).toContain('7.5/10');
+  });
+
+  it('searches comments by author and resets pagination to the first result page', () => {
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: Array.from({ length: 20 }, (_, index) => ({
+        id: `page-one-${index}`,
+        name: 'Viewer',
+        text: `First page comment ${index + 1}`,
+      })),
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 22,
+        pages: 2,
+        hasNextPage: true,
+        hasPrevPage: false,
+      },
+    });
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector('.comment-pagination button:last-child') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    httpTesting.expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === 'movie-123' &&
+        request.params.get('page') === '2',
+    ).flush({
+      comments: [
+        { id: 'page-two', name: 'Lee', text: 'Second page comment.' },
+        { id: 'alex-comment', name: 'Alex Viewer', text: 'Matching comment.' },
+      ],
+      pagination: {
+        page: 2,
+        limit: 20,
+        total: 22,
+        pages: 2,
+        hasNextPage: false,
+        hasPrevPage: true,
+      },
+    });
+    fixture.detectChanges();
+
+    jasmine.clock().install();
+    try {
+      setInputValue(
+        fixture.nativeElement.querySelector(
+          '[aria-label="Search comments by user"]',
+        ) as HTMLInputElement,
+        '  Alex  ',
+      );
+      fixture.detectChanges();
+      jasmine.clock().tick(300);
+      fixture.detectChanges();
+
+      const request = httpTesting.expectOne(
+        (candidate) =>
+          candidate.url === '/api/comments' &&
+          candidate.params.get('movieId') === 'movie-123' &&
+          candidate.params.get('page') === '1' &&
+          candidate.params.get('limit') === '100' &&
+          candidate.params.get('author') === null &&
+          candidate.params.get('userId') === null,
+      );
+      const matchingComments = Array.from({ length: 21 }, (_, index) => ({
+        id: `alex-comment-${index + 1}`,
+        name: 'Alex Viewer',
+        text: index === 0 ? 'Matching comment.' : `Matching comment ${index + 1}.`,
+      }));
+      request.flush({
+        comments: [
+          ...Array.from({ length: 20 }, (_, index) => ({
+            id: `page-one-${index}`,
+            name: 'Viewer',
+            text: `First page comment ${index + 1}`,
+          })),
+          { id: 'page-two', name: 'Lee', text: 'Second page comment.' },
+          ...matchingComments,
+        ],
+        pagination: {
+          page: 1,
+          limit: 100,
+          total: 42,
+          pages: 1,
+          hasNextPage: false,
+          hasPrevPage: false,
+        },
+      });
+      fixture.detectChanges();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+
+    expect(fixture.nativeElement.textContent).toContain('Matching comment.');
+    expect(fixture.nativeElement.textContent).not.toContain('Second page comment.');
+    expect(fixture.nativeElement.textContent).toContain('Page 1 of 2');
+    (
+      fixture.nativeElement.querySelector('.comment-pagination button:last-child') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Matching comment 21.');
   });
 
   it('loads and posts comments from the film details dialog', () => {
@@ -1180,6 +1313,39 @@ describe('DiscoverPage', () => {
     ).toBe('false');
   });
 
+  it('updates sort direction labels and requests release-date sorting', () => {
+    const sortFilms = fixture.nativeElement.querySelector(
+      '[aria-label="Sort films"]',
+    ) as HTMLSelectElement;
+    const sortDirection = fixture.nativeElement.querySelector(
+      '[aria-label="Sort direction"]',
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(sortFilms.options).find((option) => option.value === 'year')?.textContent?.trim(),
+    ).toBe('Year of release');
+    expect(sortFilms.value).toBe('imdbRating');
+    expect(Array.from(sortDirection.options).map((option) => option.textContent?.trim())).toEqual([
+      'Highest rated first',
+      'Lowest rated first',
+    ]);
+
+    sortFilms.value = 'released';
+    sortFilms.dispatchEvent(new Event('change', { bubbles: true }));
+    fixture.detectChanges();
+    flushMoviesRequest(httpTesting, movieResponse, [], 1, null, 'released');
+    fixture.detectChanges();
+    expect(Array.from(sortDirection.options).map((option) => option.textContent?.trim())).toEqual([
+      'Newest release first',
+      'Oldest release first',
+    ]);
+
+    sortDirection.value = 'asc';
+    sortDirection.dispatchEvent(new Event('change', { bubbles: true }));
+    fixture.detectChanges();
+    flushMoviesRequest(httpTesting, movieResponse, [], 1, null, 'released', 'asc');
+    fixture.detectChanges();
+  });
+
   it('reports a movie response that is missing pagination metadata', () => {
     (
       Array.from(
@@ -1299,7 +1465,7 @@ describe('DiscoverPage', () => {
     httpTesting.expectOne('/api/movies/movie-456').flush(movieResponse.data[1]);
     httpTesting.expectOne('/api/movies/movie-789').flush(movieResponse.data[2]);
     fixture.detectChanges();
-    expect(movieTitles(fixture)).toEqual(['Moonlight', 'Arrival']);
+    expect(movieTitles(fixture)).toEqual(['Arrival', 'Moonlight']);
 
     setInputValue(
       fixture.nativeElement.querySelector('[aria-label="Search movies"]') as HTMLInputElement,
@@ -1353,7 +1519,7 @@ describe('DiscoverPage', () => {
           viewer: { meter: 70, rating: 3.8, numReviews: 200 },
           critic: { meter: 65, rating: 6, numReviews: 100 },
         },
-        released: '2010-01-01',
+        released: '',
       },
     ];
     window.localStorage.setItem(
@@ -1421,6 +1587,14 @@ describe('DiscoverPage', () => {
     expect(applyFilters({ tomatoesMeterMax: 80 })).toEqual(['Other Worlds']);
     expect(applyFilters({ tomatoesRatingMin: 4 })).toEqual(['Quiet Story']);
     expect(applyFilters({ tomatoesRatingMax: 4 })).toEqual(['Other Worlds']);
+    expect(applyFilters({ sort: 'released', order: 'asc' })).toEqual([
+      'Quiet Story',
+      'Other Worlds',
+    ]);
+    expect(applyFilters({ sort: 'released', order: 'desc' })).toEqual([
+      'Quiet Story',
+      'Other Worlds',
+    ]);
 
     for (const sort of [
       'title',
