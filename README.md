@@ -1,120 +1,255 @@
-# MFlix Angular Frontend
+# Mosaic – Angular Frontend
 
-Angular 22 frontend for the MFlix API.
+Mosaic is a movie discovery and review application built with Angular 22 and TypeScript. It provides an interactive interface for exploring the MFlix movie collection, with advanced search and filtering, personalised watchlists, user authentication, and movie discussions.
 
-## Run locally
+The frontend communicates with a separate REST API provided by the MFlix backend. Database access, authentication, and authorisation are handled server-side.
 
-The app loads movies, comments, and account data from the backend. For the full experience, start MongoDB and the backend before starting Angular.
+## Features
 
-1. In a terminal, go to the backend project, install its dependencies, and configure its `.env` with your MongoDB connection and JWT secret. See the backend README for the required settings.
+- **Movie discovery:** Browse a paginated movie catalogue with search, genre filtering, and sorting.
+- **Advanced search:** Filter movies by title, plot, director, cast, content rating, movie type, release year, runtime, and review scores.
+- **Movie details:** Explore movie information, including IMDb ratings, Rotten Tomatoes audience and critic scores, and review counts.
+- **Personal watchlists:** Save movies to a watchlist, with separate lists for guest users and authenticated accounts.
+- **User authentication:** Register accounts and log in to access account-specific functionality.
+- **Movie discussions:** Read and submit comments. Authenticated users can edit and delete their own comments.
+- **Server-side filtering:** Search, filtering, sorting, and pagination are applied across the complete movie collection rather than only the currently displayed page.
+- **Persistent preferences:** Watchlists are saved in browser local storage and restored between sessions.
+
+## Technology Stack
+
+| Area | Technologies |
+|---|---|
+| Frontend | Angular 22, TypeScript |
+| Build tooling | Angular CLI |
+| Unit and integration testing | Jasmine |
+| Browser testing | Playwright |
+| Backend | Node.js, Express, TypeScript |
+| Database | MongoDB |
+
+## Getting Started
+
+The frontend requires the MFlix backend to be running. The backend provides the REST API and handles all database connections; the frontend never connects directly to MongoDB.
+
+There are two ways to run the backend locally.
+
+### 1. Start the backend
+
+#### Option A: Docker (Recommended)
+
+The backend includes a Docker Compose configuration that starts the API and a local MongoDB instance, with sample movie data initialised automatically.
+
+From the backend project directory, run:
+
+```powershell
+npm run docker:up
+```
+
+This starts both services and initialises 100 sample MFlix movies in the `mflix_test` database.
+
+Verify the services are running with:
+
+```powershell
+docker compose ps
+```
+
+The API will be available at `http://localhost:5000`.
+
+No manual MongoDB configuration or backend `.env` file is required for this option.
+
+**Existing Docker installations:** If you have a volume from an earlier version of the demo, run `npm run docker:reset` from the backend project directory to replace its movies, comments, and users with the updated sample data. This preserves the volume but discards existing changes in those collections.
+
+#### Option B: MongoDB Atlas
+
+Alternatively, the backend can connect to an existing MongoDB Atlas cluster.
+
+From the backend project directory:
+
+1. Copy `.env.example` to `.env` if you haven't already:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Configure the following environment variables:
+
+   - `MONGODB_URI`: Your MongoDB Atlas connection string, without a database name at the end.
+   - `DATABASE_SELECTION=/mflix_test`
+   - `JWT_SECRET`: A secret used for authentication tokens.
+
+3. In MongoDB Atlas, allow connections from your development machine and ensure your database user has the necessary permissions.
+
+4. Start the backend:
 
    ```bash
-   cd "D:\Portfolio Code\Example-Blog-Backend-NodeJS-"
-   npm install
    npm run dev
    ```
 
-   The backend listens on `http://localhost:5000` by default.
+The API will be available at `http://localhost:5000`.
 
-2. In a second terminal, go to this Angular project directory and install the frontend dependencies:
+To populate the development database with sample data, load the `sample_mflix` dataset into your Atlas cluster and use the backend's `POST /api/testreset/reset` endpoint.
 
-   ```bash
-   cd "D:\Portfolio Code\Angular-Mflix-Frontend"
-   npm install
-   ```
+**Warning:** This reset operation replaces the movies, comments, and users in `mflix_test`. Only use it with disposable development data.
 
-3. Start the Angular development server:
+If switching from Docker to Atlas, stop the Docker services first:
 
-   ```bash
-   npm start
-   ```
-
-4. Open [http://localhost:4200](http://localhost:4200) in your browser.
-
-The Angular development proxy forwards `/api` and `/health` requests to `http://localhost:5000`, so no frontend API URL configuration is needed for local development. Keep MongoDB credentials and `.env` files in the backend; do not put them in this frontend. If the backend or MongoDB is not running, Angular can still start, but API-backed features such as the movie catalog, comments, and account actions will not work.
-
-To stop either server, press `Ctrl+C` in its terminal. Frontend changes are picked up automatically by the development server.
-
-## Other commands
-
-Build the production app:
-
-```bash
-npm run build
+```powershell
+npm run docker:down
 ```
 
-Run unit tests:
+This stops the containers without deleting the persistent database volume.
+
+### 2. Install and run the frontend
+
+From the Angular project directory, install the dependencies:
+
+```bash
+npm install
+```
+
+Start the Angular development server:
+
+```bash
+npm start
+```
+
+Open the application in your browser:
+
+[http://localhost:4200](http://localhost:4200)
+
+The Angular development proxy forwards `/api` and `/health` requests to the backend at `http://localhost:5000`. No additional frontend API configuration is required for local development.
+
+If the backend is unavailable, Angular can still start, but API-backed functionality requires a working backend connection.
+
+## Configuration and API Integration
+
+The frontend communicates with the backend through relative `/api` URLs.
+
+### Development and production
+
+During development, `proxy.conf.json` forwards `/api` and `/health` requests to the backend at `http://localhost:5000`.
+
+For production deployments, the hosting environment must route these same paths to the backend. If the frontend and backend are hosted separately, configure the backend to allow requests from the frontend origin through CORS.
+
+MongoDB credentials and database access must remain on the backend. Never place database connection strings or server-side secrets in the Angular application.
+
+### API endpoints
+
+The frontend uses the following backend routes:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/movies` | Retrieve paginated movies and apply search and filtering criteria. |
+| GET | `/api/movies/genres` | Retrieve available movie genres. |
+| GET | `/api/comments` | Retrieve paginated comments for a movie. |
+| POST | `/api/comments` | Submit a movie comment. |
+| POST | `/api/users` | Register a new account. |
+| POST | `/api/users/login` | Authenticate an existing account. |
+| POST | `/api/users/logout` | Log out of the current account. |
+
+Movie requests use `page` and `limit` parameters, with a default page size of 30. Comment requests use `movieId`, `page`, and `limit`, with a default page size of 20.
+
+### Data handling
+
+The frontend adapts the backend's MFlix movie documents into its application model. Movie information and filtering criteria are retrieved through the backend rather than maintained as a separate frontend dataset.
+
+Additional implementation details:
+
+- Genre options are retrieved dynamically from the backend.
+- Multiple selected genres use AND filtering: movies must match every selected genre.
+- Search and filtering are applied across the complete movie collection.
+- Watchlist entries are persisted in browser local storage.
+- Guest and authenticated users have separate watchlists.
+- Watchlists do not synchronise across browsers or devices.
+- Comments are publicly readable, while authenticated users can submit and manage their own comments.
+- The backend is responsible for enforcing comment authorisation and ownership.
+
+## Application Architecture
+
+The application is organised around route-owned features, with shared functionality separated into dedicated directories.
+
+```text
+src/app/
+├── core/       App-wide API clients, services, guards, and models
+├── layout/     Application shell and global navigation
+├── features/   Route-owned screens and feature components
+│   ├── discover/
+│   ├── movies/
+│   └── watchlist/
+└── shared/     Reusable presentational components, pipes, and directives
+```
+
+The architecture follows a separation of responsibilities:
+
+- **Core:** Provides application-wide services, API communication, guards, and shared models.
+- **Layout:** Contains the application shell and global navigation.
+- **Features:** Owns screen-specific functionality and coordinates feature components.
+- **Shared:** Contains reusable presentation components, pipes, and directives.
+
+This structure keeps feature-specific logic separate while allowing common functionality to be reused throughout the application.
+
+## Testing and Validation
+
+The project uses Jasmine for unit and integration testing and Playwright for browser-level end-to-end testing.
+
+### Unit and integration tests
+
+Run the complete test suite with:
 
 ```bash
 npm test
 ```
 
-Print per-file text coverage and the summary (95% minimum branch coverage):
+Generate a coverage report with:
 
 ```bash
 npm run test:coverage
 ```
 
-Run only the routed integration specs with coverage:
+The complete unit and integration suite enforces a minimum of 95% branch coverage.
+
+To run only the routed integration tests with coverage:
 
 ```bash
 npm run test:coverage -- --include='../tests/integration/**/*.spec.ts'
 ```
 
-The 95% branch threshold is intended for the complete unit and integration suite; an isolated integration report can be below that threshold while all selected tests pass.
+The 95% branch coverage threshold applies to the complete unit and integration suite. An isolated integration report may fall below this threshold while all selected tests pass.
 
-Run browser tests (install Chromium once if needed):
+### Browser tests
+
+Playwright tests cover browser-level application workflows.
+
+Install Chromium if it is not already available:
 
 ```bash
 npx playwright install chromium
+```
+
+Run the browser tests:
+
+```bash
 npm run test:e2e
 ```
 
-## Code scaffolding
+API responses for movies, comments, and accounts are stubbed in these tests, allowing frontend workflows to be tested independently of the backend and MongoDB.
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+### Test organisation
+
+Tests are organised by testing scope:
+
+| Directory | Purpose |
+|---|---|
+| `tests/unit/` | Jasmine unit tests. |
+| `tests/integration/` | Routed application integration tests. |
+| `tests/e2e/` | Playwright browser tests. |
+
+The Jasmine suite covers discovery filtering and sorting, watchlist persistence, movie and comment loading states, comment submission, account registration, login and logout, and routed screen integration.
+
+### Build
+
+Generate a production build with:
 
 ```bash
-ng generate component component-name
+npm run build
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Backend API
-
-The frontend uses relative `/api` URLs. During development, `proxy.conf.json` forwards API and `/health` requests to the backend at `http://localhost:5000`, matching the backend's default `PORT`. Keep MongoDB credentials and database access in the backend, never in this browser application. Production hosting must also route `/api` and `/health` to the backend.
-
-## Angular structure
-
-The application is organized around screens and route-owned features:
-
-```text
-src/app/
-	core/       app-wide API clients, services, guards, and models
-	layout/     app shell and global navigation
-	features/   route-owned screens and feature components
-		discover/
-		movies/
-		watchlist/
-	shared/     reusable presentational components, pipes, and directives
-```
-
-Keep screen coordination in feature pages, move reusable UI into `shared`, and keep backend communication in focused services under `core`.
-
-## Movie discovery features
-
-The discovery page includes catalog search, genre filters, rating/year sorting, movie details, and a watchlist persisted in this browser's local storage. Film details load comments from `GET /api/comments?movieId=<id>` and submit comments to `POST /api/comments`; comment requests do not attach the account bearer token, so the backend's comment authorization rules apply. The account menu supports registration, login, and logout through `POST /api/users`, `POST /api/users/login`, and `POST /api/users/logout`; the authenticated session is stored in this browser's local storage. Watchlists and account sessions are not shared across browsers or devices.
-
-The development proxy routes `/api` requests to `http://localhost:5000`. For production, route the same API paths to the backend and enable CORS for the frontend origin when they are hosted separately.
-
-The Jasmine suite covers discovery filtering and sorting, watchlist persistence, movie and comment loading states, comment submission, account registration/login/logout, and routed screen integration. Playwright runs browser journeys with the movie, comment, and account APIs stubbed, so they do not require the backend or MongoDB.
-
-Tests are organized under `tests/`: Jasmine unit specs live in `tests/unit/`, routed application integration specs in `tests/integration/`, and Playwright browser specs in `tests/e2e/`.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.

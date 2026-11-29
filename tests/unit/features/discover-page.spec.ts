@@ -371,10 +371,12 @@ describe('DiscoverPage', () => {
 
     jasmine.clock().install();
     try {
+      const authorSearch = fixture.nativeElement.querySelector(
+        '[aria-label="Search comments by user"]',
+      ) as HTMLInputElement;
+      setInputValue(authorSearch, 'Al');
       setInputValue(
-        fixture.nativeElement.querySelector(
-          '[aria-label="Search comments by user"]',
-        ) as HTMLInputElement,
+        authorSearch,
         '  Alex  ',
       );
       fixture.detectChanges();
@@ -427,6 +429,121 @@ describe('DiscoverPage', () => {
     ).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Matching comment 21.');
+  });
+
+  it('shows an empty state when an author search has no matches', () => {
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', { comments: [] });
+    fixture.detectChanges();
+
+    jasmine.clock().install();
+    try {
+      setInputValue(
+        fixture.nativeElement.querySelector(
+          '[aria-label="Search comments by user"]',
+        ) as HTMLInputElement,
+        'Nobody',
+      );
+      fixture.detectChanges();
+      jasmine.clock().tick(300);
+      fixture.detectChanges();
+      httpTesting
+        .expectOne(
+          (request) =>
+            request.url === '/api/comments' &&
+            request.params.get('movieId') === 'movie-123' &&
+            request.params.get('limit') === '100',
+        )
+        .flush({ unexpected: 'unsupported comments payload' });
+      fixture.detectChanges();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+
+    expect(fixture.nativeElement.textContent).toContain('No comments by Nobody found.');
+  });
+
+  it('paginates owned comments and comments loaded for author search', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'owned-page-two', name: 'Morgan', text: 'My comment.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-page-one'], 'user-1', 1, 2);
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-page-two'], 'user-1', 2, 2);
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[aria-label="Edit comment by Morgan"]'),
+    ).toBeTruthy();
+
+    jasmine.clock().install();
+    try {
+      setInputValue(
+        fixture.nativeElement.querySelector(
+          '[aria-label="Search comments by user"]',
+        ) as HTMLInputElement,
+        'Alex',
+      );
+      fixture.detectChanges();
+      jasmine.clock().tick(300);
+      fixture.detectChanges();
+
+      const searchPageOne = httpTesting.expectOne(
+        (request) =>
+          request.url === '/api/comments' &&
+          request.params.get('movieId') === 'movie-123' &&
+          request.params.get('page') === '1' &&
+          request.params.get('limit') === '100' &&
+          request.params.get('userId') === null,
+      );
+      flushOwnedCommentPage(httpTesting, 'movie-123');
+      searchPageOne.flush({
+        comments: [{ id: 'viewer-comment', name: 'Viewer', text: 'First page.' }],
+        pagination: {
+          page: 1,
+          limit: 100,
+          total: 2,
+          pages: 2,
+          hasNextPage: true,
+          hasPrevPage: false,
+        },
+      });
+      httpTesting
+        .expectOne(
+          (request) =>
+            request.url === '/api/comments' &&
+            request.params.get('movieId') === 'movie-123' &&
+            request.params.get('page') === '2' &&
+            request.params.get('limit') === '100' &&
+            request.params.get('userId') === null,
+        )
+        .flush({
+          comments: [{ id: 'alex-comment', name: 'Alex', text: 'Second page.' }],
+          pagination: {
+            page: 2,
+            limit: 100,
+            total: 2,
+            pages: 2,
+            hasNextPage: false,
+            hasPrevPage: true,
+          },
+        });
+      fixture.detectChanges();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+
+    expect(fixture.nativeElement.textContent).toContain('Second page.');
   });
 
   it('loads and posts comments from the film details dialog', () => {
@@ -497,6 +614,149 @@ describe('DiscoverPage', () => {
     ).toBeTruthy();
   });
 
+  it('clears an author filter when a newly posted comment does not match it', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'alex-comment', name: 'Alex', text: 'An older comment.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
+    fixture.detectChanges();
+
+    jasmine.clock().install();
+    try {
+      setInputValue(
+        fixture.nativeElement.querySelector(
+          '[aria-label="Search comments by user"]',
+        ) as HTMLInputElement,
+        'Alex',
+      );
+      fixture.detectChanges();
+      jasmine.clock().tick(300);
+      fixture.detectChanges();
+      httpTesting
+        .expectOne(
+          (request) =>
+            request.url === '/api/comments' &&
+            request.params.get('movieId') === 'movie-123' &&
+            request.params.get('limit') === '100' &&
+            request.params.get('userId') === null,
+        )
+        .flush({ comments: [{ id: 'alex-comment', name: 'Alex', text: 'An older comment.' }] });
+      flushOwnedCommentPage(httpTesting, 'movie-123');
+      fixture.detectChanges();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+
+    setInputValue(
+      fixture.nativeElement.querySelector('[aria-label="Your comment"]') as HTMLTextAreaElement,
+      'A new comment.',
+    );
+    fixture.detectChanges();
+    submit(fixture.nativeElement.querySelector('.comment-form') as HTMLFormElement);
+    httpTesting.expectOne('/api/comments').flush({
+      id: 'new-comment',
+      name: 'Morgan',
+      text: 'A new comment.',
+    });
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement.querySelector(
+        '[aria-label="Search comments by user"]',
+      ) as HTMLInputElement).value,
+    ).toBe('');
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'new-comment', name: 'Morgan', text: 'A new comment.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['new-comment']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('A new comment.');
+  });
+
+  it('returns to the first comment page after posting from a later page', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    const firstPageComments = Array.from({ length: 20 }, (_, index) => ({
+      id: `page-one-${index}`,
+      name: 'Viewer',
+      text: `First page comment ${index + 1}`,
+    }));
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: firstPageComments,
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 21,
+        pages: 2,
+        hasNextPage: true,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
+    fixture.detectChanges();
+
+    (
+      fixture.nativeElement.querySelector(
+        '.comment-pagination button:last-child',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'page-two-comment', name: 'Viewer', text: 'Second page comment.' }],
+      pagination: {
+        page: 2,
+        limit: 20,
+        total: 21,
+        pages: 2,
+        hasNextPage: false,
+        hasPrevPage: true,
+      },
+    }, 2);
+    flushOwnedCommentPage(httpTesting, 'movie-123', [], 'user-1', 1, 1);
+    fixture.detectChanges();
+    setInputValue(
+      fixture.nativeElement.querySelector('[aria-label="Your comment"]') as HTMLTextAreaElement,
+      'Posted from page two.',
+    );
+    fixture.detectChanges();
+    submit(fixture.nativeElement.querySelector('.comment-form') as HTMLFormElement);
+    httpTesting.expectOne('/api/comments').flush({
+      id: 'posted-from-page-two',
+      name: 'Morgan',
+      text: 'Posted from page two.',
+    });
+    fixture.detectChanges();
+
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: firstPageComments,
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 22,
+        pages: 2,
+        hasNextPage: true,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['posted-from-page-two']);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['commentPage']()).toBe(1);
+    expect(fixture.nativeElement.textContent).toContain('First page comment 1');
+  });
+
   it('edits and deletes only owned comments with authenticated requests', () => {
     signIn(fixture, httpTesting);
     (
@@ -545,6 +805,12 @@ describe('DiscoverPage', () => {
     );
     fixture.detectChanges();
     submit(fixture.nativeElement.querySelector('.comment-edit-form') as HTMLFormElement);
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement.querySelector(
+        '.comment-edit-form button[type="submit"]',
+      ) as HTMLButtonElement).textContent,
+    ).toContain('Saving...');
     const update = httpTesting.expectOne('/api/comments/owned-comment');
     expect(update.request.method).toBe('PUT');
     expect(update.request.headers.get('Authorization')).toBe('Bearer test-jwt');
@@ -561,10 +827,38 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeTruthy();
     (
+      fixture.nativeElement.querySelector('.comment-confirmation') as HTMLElement
+    ).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeTruthy();
+    (
+      fixture.nativeElement.querySelector('.comment-confirmation-backdrop') as HTMLElement
+    ).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeNull();
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.comment-confirmation')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeTruthy();
+    httpTesting.expectNone('/api/comments/owned-comment');
+
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (
       fixture.nativeElement.querySelector('.comment-confirmation-cancel') as HTMLButtonElement
     ).click();
     fixture.detectChanges();
-    httpTesting.expectNone('/api/comments/owned-comment');
+    expect(fixture.nativeElement.querySelector('.comment-confirmation')).toBeNull();
 
     (
       fixture.nativeElement.querySelector(
@@ -575,6 +869,12 @@ describe('DiscoverPage', () => {
     (
       fixture.nativeElement.querySelector('.comment-confirmation-delete') as HTMLButtonElement
     ).click();
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement).textContent,
+    ).toContain('Deleting...');
     const deletion = httpTesting.expectOne('/api/comments/owned-comment');
     expect(deletion.request.method).toBe('DELETE');
     expect(deletion.request.headers.get('Authorization')).toBe('Bearer test-jwt');
@@ -654,16 +954,23 @@ describe('DiscoverPage', () => {
       fixture.nativeElement.querySelector('.comment-confirmation-delete') as HTMLButtonElement
     ).click();
     httpTesting.expectOne('/api/comments/owned-comment').flush(
-      { error: 'Delete rejected.' },
+      {},
       { status: 403, statusText: 'Forbidden' },
     );
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Delete rejected.');
+    expect(fixture.nativeElement.textContent).toContain('Request failed (403).');
     expect(fixture.nativeElement.textContent).toContain('Original thought.');
   });
 
   it('closes film details before opening login when a token expires', () => {
     signIn(fixture, httpTesting);
+    const originalRemoveItem = window.localStorage.removeItem.bind(window.localStorage);
+    spyOn(window.localStorage, 'removeItem').and.callFake((key) => {
+      if (key === 'mosaic.auth.v1') {
+        throw new Error('Storage disabled');
+      }
+      originalRemoveItem(key);
+    });
     (
       fixture.nativeElement.querySelector(
         'button[aria-label="View The Quiet Between"]',
@@ -697,10 +1004,10 @@ describe('DiscoverPage', () => {
     fixture.detectChanges();
 
     expect(fixture.componentInstance['authSession']()).toBeNull();
-    expect(window.localStorage.getItem('mosaic.auth.v1')).toBeNull();
+    expect(window.localStorage.getItem('mosaic.auth.v1')).toContain('test-jwt');
     expect(fixture.nativeElement.querySelector('.account-dropdown')).toBeTruthy();
     expect(fixture.nativeElement.textContent).toContain(
-      'Your session has expired or is no longer valid. Please sign in again.',
+      'This browser could not clear the saved session.',
     );
     expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
     expect(
@@ -709,6 +1016,34 @@ describe('DiscoverPage', () => {
     expect(
       fixture.nativeElement.querySelector('.account-dropdown [autocomplete="email"]'),
     ).toBeTruthy();
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="Open login menu"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.account-dropdown')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Your session has expired');
+  });
+
+  it('shows the session-expired notice when stored credentials can be cleared', () => {
+    fixture.componentInstance['authSession'].set({
+      token: 'saved-token',
+      user: { id: 'user-1', name: 'Morgan', email: 'morgan@example.com' },
+    } satisfies AuthSession);
+    window.localStorage.setItem('mosaic.auth.v1', JSON.stringify({
+      token: 'saved-token',
+      user: { id: 'user-1', name: 'Morgan', email: 'morgan@example.com' },
+    }));
+
+    fixture.componentInstance['handleSessionExpired']();
+    fixture.detectChanges();
+
+    expect(window.localStorage.getItem('mosaic.auth.v1')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Your session has expired or is no longer valid. Please sign in again.',
+    );
+    expect(fixture.nativeElement.querySelector('.account-dropdown')).toBeTruthy();
   });
 
   it('registers, logs in, persists the session, and logs out', () => {
@@ -1386,6 +1721,36 @@ describe('DiscoverPage', () => {
       'The server returned invalid movie pagination data.',
     );
     expect(fixture.nativeElement.querySelector('.pagination-controls')).toBeNull();
+
+    fixture.componentInstance['loadMovies']();
+    fixture.detectChanges();
+    httpTesting.expectOne((request) => request.url === '/api/movies').flush({
+      movies: [],
+      pagination: movieResponse.pagination,
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'The server returned an invalid movie list response.',
+    );
+  });
+
+  it('reports paginated movie responses that omit the data array', () => {
+    (
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.genre-pill') as NodeListOf<HTMLButtonElement>,
+      ).find((button) => button.textContent?.trim() === 'All films') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    httpTesting.expectOne((request) => request.url === '/api/movies').flush({
+      pagination: movieResponse.pagination,
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain(
+      'The server returned an invalid movie list response.',
+    );
+    expect(fixture.nativeElement.querySelector('.pagination-controls')).toBeNull();
   });
 
   it('shows an error when the backend returns an invalid genre list', () => {
@@ -1629,6 +1994,49 @@ describe('DiscoverPage', () => {
     expect(applyFilters().length).toBe(2);
   });
 
+  it('sorts sparse watchlist scores after rated films and keeps tied entries stable', () => {
+    window.localStorage.setItem(
+      'mosaic.watchlist.v1.guest',
+      JSON.stringify(['untitled-a', 'rated', 'untitled-b']),
+    );
+    fixture.destroy();
+    fixture = TestBed.createComponent(DiscoverPage);
+    fixture.detectChanges();
+    flushGenresRequest(httpTesting);
+    flushMoviesRequest(httpTesting);
+    fixture.detectChanges();
+    fixture.componentInstance['showWatchlist'].set(true);
+    fixture.componentInstance['loadMovies']();
+    httpTesting.expectOne('/api/movies/untitled-a').flush({
+      _id: 'untitled-a',
+      title: 'Untitled A',
+      year: 2000,
+    });
+    httpTesting.expectOne('/api/movies/rated').flush({
+      _id: 'rated',
+      title: 'Rated',
+      year: 2000,
+      tomatoes: { viewer: { meter: 80 } },
+    });
+    httpTesting.expectOne('/api/movies/untitled-b').flush({
+      _id: 'untitled-b',
+      title: 'Untitled B',
+      year: 2000,
+    });
+    fixture.detectChanges();
+
+    fixture.componentInstance['advancedFilters'].set({ sort: 'tomatoesMeter' });
+    fixture.componentInstance['loadMovies']();
+    fixture.detectChanges();
+    expect(movieTitles(fixture)).toEqual(['Rated', 'Untitled A', 'Untitled B']);
+
+    fixture.componentInstance['advancedFilters'].set({});
+    fixture.componentInstance['sortByRating'].set(false);
+    fixture.componentInstance['loadMovies']();
+    fixture.detectChanges();
+    expect(movieTitles(fixture)).toEqual(['Untitled A', 'Rated', 'Untitled B']);
+  });
+
   it('shows an empty state for an empty watchlist', () => {
     (
       fixture.nativeElement.querySelector('.side-nav button') as HTMLButtonElement
@@ -1765,6 +2173,46 @@ describe('DiscoverPage', () => {
     expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('reports invalid pagination when loading owned and author-filtered comments', () => {
+    signIn(fixture, httpTesting);
+    const movie = fixture.componentInstance['movies']()[0];
+    fixture.componentInstance['openMovie'](movie);
+    fixture.detectChanges();
+
+    httpTesting.expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === movie.id &&
+        request.params.get('userId') === null,
+    ).flush({ comments: [] });
+    httpTesting.expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === movie.id &&
+        request.params.get('userId') === 'user-1',
+    ).flush({ comments: [], pagination: { hasNextPage: true, page: 'invalid' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'The server returned invalid comment pagination data.',
+    );
+
+    fixture.componentInstance['loadComments'](movie, 1, 'Alex');
+    fixture.detectChanges();
+    const searchRequest = httpTesting.expectOne(
+      (request) =>
+        request.url === '/api/comments' &&
+        request.params.get('movieId') === movie.id &&
+        request.params.get('limit') === '100' &&
+        request.params.get('userId') === null,
+    );
+    flushOwnedCommentPage(httpTesting, movie.id);
+    searchRequest.flush({ comments: [], pagination: { hasNextPage: true, page: 'invalid' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'The server returned invalid comment pagination data.',
+    );
+  });
+
   it('shows comment submission errors and clears them after a successful retry', () => {
     signIn(fixture, httpTesting);
     (
@@ -1799,10 +2247,23 @@ describe('DiscoverPage', () => {
   });
 
   it('ignores invalid comment events and guards against duplicate or unauthenticated actions', () => {
+    const unownedComment = {
+      id: 'unowned-comment',
+      name: 'Viewer',
+      text: 'Not owned.',
+      date: '',
+    };
     fixture.componentInstance['onAuthInput'](new Event('input'), 'email');
+    fixture.componentInstance['onCommentAuthorSearchInput'](new Event('input'));
     fixture.componentInstance['onPosterError'](new Event('error'));
     fixture.componentInstance['submitLogout']();
     fixture.componentInstance['submitComment'](new SubmitEvent('submit'));
+    fixture.componentInstance['changeCommentPage'](1);
+    fixture.componentInstance['startEditingComment'](unownedComment);
+    fixture.componentInstance['saveComment'](new SubmitEvent('submit'), unownedComment.id);
+    fixture.componentInstance['requestCommentDeletion'](unownedComment);
+    fixture.componentInstance['confirmCommentDeletion']();
+    fixture.componentInstance['removeComment'](unownedComment.id);
     httpTesting.expectNone('/api/comments');
     httpTesting.expectNone('/api/users/logout');
 
@@ -1973,11 +2434,30 @@ describe('DiscoverPage', () => {
         actors: 'First Actor, Second Actor',
         image: 'https://example.test/legacy.jpg',
       },
+      {
+        _id: 'invalid-numbers',
+        title: 'Invalid numbers',
+        tomatoes: {
+          viewer: { meter: 'not-a-number', rating: ' ', numReviews: '' },
+          critic: { meter: Infinity, rating: null, numReviews: '12' },
+        },
+      },
     ]);
     fixture.detectChanges();
 
-    expect(movieTitles(fixture)).toEqual(['Untitled film', 'Legacy film']);
+    expect(movieTitles(fixture)).toEqual(['Untitled film', 'Legacy film', 'Invalid numbers']);
     expect(fixture.nativeElement.querySelector('img[alt="Legacy film film still"]')).toBeTruthy();
+    const normalized = fixture.componentInstance['movies']().find(
+      (movie: { id: string }) => movie.id === 'invalid-numbers',
+    );
+    expect(normalized?.tomatoes).toEqual({
+      viewerMeter: null,
+      viewerRating: null,
+      viewerNumReviews: null,
+      criticMeter: null,
+      criticRating: null,
+      criticNumReviews: 12,
+    });
 
     fixture.destroy();
     fixture = TestBed.createComponent(DiscoverPage);
@@ -2087,6 +2567,164 @@ describe('DiscoverPage', () => {
     );
   });
 
+  it('reloads comments as a guest when logging out from film details', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'public-comment', name: 'Alex', text: 'Still visible.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
+    fixture.detectChanges();
+
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="Account menu for Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.account-action') as HTMLButtonElement).click();
+    httpTesting.expectOne('/api/users/logout').flush({});
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'public-comment', name: 'Alex', text: 'Still visible.' }],
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Still visible.');
+    expect(fixture.nativeElement.querySelector('.comment-login-prompt')).toBeTruthy();
+  });
+
+  it('returns to the previous comment page after deleting its last item', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: Array.from({ length: 20 }, (_, index) => ({
+        id: `page-one-${index}`,
+        name: 'Viewer',
+        text: `Comment ${index + 1}`,
+      })),
+      pagination: {
+        page: 1,
+        limit: 20,
+        total: 21,
+        pages: 2,
+        hasNextPage: true,
+        hasPrevPage: false,
+      },
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
+    fixture.detectChanges();
+
+    (
+      fixture.nativeElement.querySelector(
+        '.comment-pagination button:last-child',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'last-comment', name: 'Morgan', text: 'Last page.' }],
+      pagination: {
+        page: 2,
+        limit: 20,
+        total: 21,
+        pages: 2,
+        hasNextPage: false,
+        hasPrevPage: true,
+      },
+    }, 2);
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['last-comment']);
+    fixture.detectChanges();
+    expect(fixture.componentInstance['selectedMovie']()?.id).toBe('movie-123');
+
+    fixture.componentInstance['movies'].update((movies) =>
+      movies.map((movie) =>
+        movie.id === 'movie-123' ? { ...movie, commentCount: null } : movie,
+      ),
+    );
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['selectedMovie']()?.id).toBe('movie-123');
+    (
+      fixture.nativeElement.querySelector(
+        '.comment-confirmation-delete',
+      ) as HTMLButtonElement
+    ).click();
+    httpTesting.expectOne('/api/comments/last-comment').flush({});
+    fixture.detectChanges();
+    expect(fixture.componentInstance['selectedMovie']()?.id).toBe('movie-123');
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: Array.from({ length: 20 }, (_, index) => ({
+        id: `page-one-${index}`,
+        name: 'Viewer',
+        text: `Comment ${index + 1}`,
+      })),
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123');
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['commentPage']()).toBe(1);
+    expect(fixture.componentInstance['commentPagination']().pages).toBe(1);
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="20 comments for The Quiet Between"]',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('ignores a delete response after switching to another film', () => {
+    signIn(fixture, httpTesting);
+    (
+      fixture.nativeElement.querySelector(
+        'button[aria-label="View The Quiet Between"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-123', {
+      comments: [{ id: 'owned-comment', name: 'Morgan', text: 'Original comment.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-123', ['owned-comment']);
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector(
+        '[aria-label="Delete comment by Morgan"]',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (
+      fixture.nativeElement.querySelector(
+        '.comment-confirmation-delete',
+      ) as HTMLButtonElement
+    ).click();
+    const deletion = httpTesting.expectOne('/api/comments/owned-comment');
+
+    fixture.componentInstance['openMovie'](fixture.componentInstance['movies']()[1]);
+    fixture.detectChanges();
+    flushCommentPage(httpTesting, 'movie-456', {
+      comments: [{ id: 'other-film-comment', name: 'Alex', text: 'Another film comment.' }],
+    });
+    flushOwnedCommentPage(httpTesting, 'movie-456');
+    fixture.detectChanges();
+    deletion.flush({});
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['selectedMovie']()?.id).toBe('movie-456');
+    expect(fixture.nativeElement.textContent).toContain('Another film comment.');
+  });
+
   it('renders detail fallbacks and the transient comments loading state', () => {
     fixture.destroy();
     fixture = TestBed.createComponent(DiscoverPage);
@@ -2160,7 +2798,7 @@ describe('DiscoverPage', () => {
   it('covers registration loading and non-Error registration failures', () => {
     const authApi = TestBed.inject(AuthApi);
     const registrationResponse = new Subject<void>();
-    spyOn(authApi, 'register').and.returnValue(registrationResponse);
+    const register = spyOn(authApi, 'register').and.returnValue(registrationResponse);
     (
       fixture.nativeElement.querySelector('button[aria-label="Open login menu"]') as HTMLButtonElement
     ).click();
@@ -2191,6 +2829,53 @@ describe('DiscoverPage', () => {
     registrationResponse.error('registration failed');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Could not create your account.');
+
+    register.and.returnValue(throwError(() => new Error('Registration service unavailable.')));
+    submit(fixture.nativeElement.querySelector('.account-form') as HTMLFormElement);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Registration service unavailable.');
+  });
+
+  it('continues discovering films when watchlist storage is unavailable', () => {
+    fixture.destroy();
+    const originalGetItem = window.localStorage.getItem.bind(window.localStorage);
+    const originalSetItem = window.localStorage.setItem.bind(window.localStorage);
+    spyOn(window.localStorage, 'getItem').and.callFake((key) => {
+      if (key === 'mosaic.watchlist.v1.guest') {
+        throw new Error('Storage disabled');
+      }
+      return originalGetItem(key);
+    });
+    spyOn(window.localStorage, 'setItem').and.callFake((key, value) => {
+      if (key === 'mosaic.watchlist.v1.guest') {
+        throw new Error('Storage disabled');
+      }
+      originalSetItem(key, value);
+    });
+
+    fixture = TestBed.createComponent(DiscoverPage);
+    fixture.detectChanges();
+    flushGenresRequest(httpTesting);
+    flushMoviesRequest(httpTesting);
+    fixture.detectChanges();
+
+    expect(movieTitles(fixture)).toEqual(['The Quiet Between', 'Moonlight', 'Arrival']);
+  });
+
+  it('clears a pending movie search when the page is destroyed', () => {
+    const clearTimeoutSpy = spyOn(window, 'clearTimeout').and.callThrough();
+    setInputValue(
+      fixture.nativeElement.querySelector('[aria-label="Search movies"]') as HTMLInputElement,
+      'Arrival',
+    );
+    fixture.detectChanges();
+
+    fixture.destroy();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    httpTesting.expectNone(
+      (request) =>
+        request.url === '/api/movies' && request.params.get('search') === 'Arrival',
+    );
   });
 
   it('handles session storage failures without hiding the signed-in session', () => {
