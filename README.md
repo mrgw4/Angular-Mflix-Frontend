@@ -10,7 +10,7 @@ The frontend communicates with a separate REST API provided by the MFlix backend
 - **Advanced search:** Filter movies by title, plot, director, cast, content rating, movie type, release year, runtime, and review scores.
 - **Movie details:** Explore movie information, including IMDb ratings, Rotten Tomatoes audience and critic scores, and review counts.
 - **Personal watchlists:** Save movies to a watchlist, with separate lists for guest users and authenticated accounts.
-- **User authentication:** Register accounts and log in to access account-specific functionality.
+- **User authentication:** Register accounts, log in, and log out to access account-specific functionality.
 - **Movie discussions:** Read and submit comments. Authenticated users can edit and delete their own comments.
 - **Server-side filtering:** Search, filtering, sorting, and pagination are applied across the complete movie collection rather than only the currently displayed page.
 - **Persistent preferences:** Watchlists are saved in browser local storage and restored between sessions.
@@ -21,7 +21,7 @@ The frontend communicates with a separate REST API provided by the MFlix backend
 |---|---|
 | Frontend | Angular 22, TypeScript |
 | Build tooling | Angular CLI |
-| Unit and integration testing | Jasmine |
+| Unit and integration testing | Jasmine, Karma |
 | Browser testing | Playwright |
 | Backend | Node.js, Express, TypeScript |
 | Database | MongoDB |
@@ -139,9 +139,12 @@ The frontend uses the following backend routes:
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/api/movies` | Retrieve paginated movies and apply search and filtering criteria. |
+| GET | `/api/movies/:id` | Retrieve a movie by ID. |
 | GET | `/api/movies/genres` | Retrieve available movie genres. |
 | GET | `/api/comments` | Retrieve paginated comments for a movie. |
 | POST | `/api/comments` | Submit a movie comment. |
+| PUT | `/api/comments/:id` | Edit the signed-in user's comment. |
+| DELETE | `/api/comments/:id` | Delete the signed-in user's comment. |
 | POST | `/api/users` | Register a new account. |
 | POST | `/api/users/login` | Authenticate an existing account. |
 | POST | `/api/users/logout` | Log out of the current account. |
@@ -157,11 +160,8 @@ Additional implementation details:
 - Genre options are retrieved dynamically from the backend.
 - Multiple selected genres use AND filtering: movies must match every selected genre.
 - Search and filtering are applied across the complete movie collection.
-- Watchlist entries are persisted in browser local storage.
-- Guest and authenticated users have separate watchlists.
-- Watchlists do not synchronise across browsers or devices.
-- Comments are publicly readable, while authenticated users can submit and manage their own comments.
-- The backend is responsible for enforcing comment authorisation and ownership.
+- Guest and authenticated users have separate watchlists, persisted in browser local storage. Watchlists do not synchronise across browsers or devices.
+- Comments are publicly readable. Authenticated users can create, edit, and delete their own comments; the backend enforces ownership and authorisation.
 
 ## Application Architecture
 
