@@ -27,7 +27,13 @@ export const routes: Routes = [
             (module) => module.WatchlistPage,
           ),
       },
+      {
+        path: '**',
+        loadComponent: () =>
+          import('./features/not-found/pages/not-found-page/not-found-page').then(
+            (module) => module.NotFoundPage,
+          ),
+      },
     ],
   },
-  { path: '**', redirectTo: '' },
 ];

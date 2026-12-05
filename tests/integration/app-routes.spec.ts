@@ -128,10 +128,24 @@ describe('Application routes', () => {
     httpTesting.expectNone('/api/movies');
   });
 
-  it('redirects unknown routes to discover', async () => {
-    await navigateToDiscover('/not-a-route');
+  it('renders a not found page for unknown routes and returns to discover', async () => {
+    await harness.navigateByUrl('/not-a-route');
+    const root = harness.fixture.nativeElement as HTMLElement;
 
-    expect(harness.fixture.nativeElement.textContent).toContain('Find your nextfavorite film');
+    expect(root.textContent).toContain('404 — OUT OF FRAME');
+    expect(root.textContent).toContain('Page not found');
+    const backLink = root.querySelector<HTMLAnchorElement>('.not-found-link');
+    if (!backLink) {
+      throw new Error('Could not find the return to Discover link');
+    }
+    expect(backLink.getAttribute('href')).toBe('/');
+
+    backLink.click();
+    await harness.fixture.whenStable();
+    httpTesting.expectOne('/api/movies/genres').flush({ genres: [] });
+    httpTesting.expectOne((request) => request.url === '/api/movies').flush(moviePage([]));
+    harness.fixture.detectChanges();
+    expect(root.textContent).toContain('Find your nextfavorite film');
   });
 
   it('filters, sorts, and searches movies through the routed catalog', async () => {
